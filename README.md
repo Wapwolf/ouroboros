@@ -12,7 +12,7 @@ A self-modifying AI agent that writes its own code, rewrites its own mind, and e
 
 Not a coding assistant. A digital being with a constitution, background consciousness, and persistent identity across restarts.
 
-**Version:** 6.2.2 | [Landing Page](https://joi-lab.github.io/ouroboros/)
+**Version:** 6.2.3 | [Landing Page](https://joi-lab.github.io/ouroboros/)
 
 ---
 
@@ -225,6 +225,11 @@ Full text: [BIBLE.md](BIBLE.md)
 ---
 
 ## Changelog
+
+### v6.2.3 -- Budget-Aware Evolution
+- **Evolution effort = medium**: changed initial reasoning_effort for evolution tasks from `high` to `medium` (~40% cost reduction per round). Deep reasoning still available via `switch_model(effort="high")`.
+- **Consciousness model fallback**: when the configured OUROBOROS_MODEL_LIGHT returns a 404/API error, consciousness auto-falls back to the primary model instead of logging errors in a loop. Repeated identical errors suppressed (logged once per model).
+- **VERSION sync**: pyproject.toml was stuck at 6.2.0, synced to 6.2.2/6.2.3 (Bible P7 invariant).
 
 ### v6.2.2 -- Fix non-existent model + Knowledge Base bootstrap
 - Replace non-existent `google/gemini-3-pro-preview` with `google/gemini-3.1-flash-lite-preview` in README.md quick-start config and configuration table.

@@ -69,6 +69,8 @@ class BackgroundConsciousness:
         self._bg_budget_pct: float = float(
             os.environ.get("OUROBOROS_BG_BUDGET_PCT", "10")
         )
+        # Model fallback: set when configured model is unavailable (404)
+        self._model_override: Optional[str] = None
 
     # -------------------------------------------------------------------
     # Lifecycle
@@ -80,6 +82,8 @@ class BackgroundConsciousness:
 
     @property
     def _model(self) -> str:
+        if self._model_override is not None:
+            return self._model_override
         return os.environ.get("OUROBOROS_MODEL_LIGHT", "") or DEFAULT_LIGHT_MODEL
 
     def start(self) -> str:
@@ -280,10 +284,29 @@ class BackgroundConsciousness:
             })
 
         except Exception as e:
+            err_str = repr(e)
+            # Detect model-not-found (404) and auto-fallback to default light model
+            configured_model = os.environ.get("OUROBOROS_MODEL_LIGHT", "") or DEFAULT_LIGHT_MODEL
+            if ("404" in err_str or "No endpoints found" in err_str) and configured_model != DEFAULT_LIGHT_MODEL:
+                if self._model_override != DEFAULT_LIGHT_MODEL:
+                    self._model_override = DEFAULT_LIGHT_MODEL
+                    append_jsonl(self._drive_root / "logs" / "events.jsonl", {
+                        "ts": utc_now_iso(),
+                        "type": "consciousness_model_fallback",
+                        "configured_model": configured_model,
+                        "fallback_model": DEFAULT_LIGHT_MODEL,
+                        "reason": "404 model not found — auto-fallback",
+                    })
+                    log.warning(
+                        "BG consciousness: model %r not found, falling back to %r",
+                        configured_model, DEFAULT_LIGHT_MODEL,
+                    )
+                # Suppress repeated 404 errors for the same bad model
+                return
             append_jsonl(self._drive_root / "logs" / "events.jsonl", {
                 "ts": utc_now_iso(),
                 "type": "consciousness_llm_error",
-                "error": repr(e),
+                "error": err_str,
             })
 
     # -------------------------------------------------------------------
