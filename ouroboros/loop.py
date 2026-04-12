@@ -25,22 +25,32 @@ from ouroboros.utils import utc_now_iso, append_jsonl, truncate_for_log, sanitiz
 
 log = logging.getLogger(__name__)
 
-# Pricing from OpenRouter API (2026-02-17). Update periodically via /api/v1/models.
+# Pricing from OpenRouter API (2026-04-12). Update periodically via /api/v1/models.
 _MODEL_PRICING_STATIC = {
-    "anthropic/claude-opus-4.6": (5.0, 0.5, 25.0),
+    # Anthropic
     "anthropic/claude-opus-4": (15.0, 1.5, 75.0),
+    "anthropic/claude-opus-4.6": (5.0, 0.5, 25.0),
     "anthropic/claude-sonnet-4": (3.0, 0.30, 15.0),
-    "anthropic/claude-sonnet-4.6": (3.0, 0.30, 15.0),
     "anthropic/claude-sonnet-4.5": (3.0, 0.30, 15.0),
+    "anthropic/claude-sonnet-4.6": (3.0, 0.30, 15.0),
+    # OpenAI
     "openai/o3": (2.0, 0.50, 8.0),
     "openai/o3-pro": (20.0, 1.0, 80.0),
     "openai/o4-mini": (1.10, 0.275, 4.40),
     "openai/gpt-4.1": (2.0, 0.50, 8.0),
+    "openai/gpt-4.1-mini": (0.40, 0.04, 1.60),
     "openai/gpt-5.2": (1.75, 0.175, 14.0),
     "openai/gpt-5.2-codex": (1.75, 0.175, 14.0),
+    # Google
     "google/gemini-2.5-pro-preview": (1.25, 0.125, 10.0),
-    "google/gemini-3-pro-preview": (2.0, 0.20, 12.0),
+    "google/gemini-3-flash-preview": (3.0, 0.05, 3.0),
+    "google/gemini-3.1-flash-preview": (1.0, 0.10, 6.0),
+    "google/gemini-3.1-flash-lite-preview": (0.25, 0.025, 1.5),
+    # xAI
     "x-ai/grok-3-mini": (0.30, 0.03, 0.50),
+    "x-ai/grok-4": (3.0, 0.75, 15.0),
+    "x-ai/grok-4.1-fast": (0.20, 0.05, 0.50),
+    # Qwen
     "qwen/qwen3.5-plus-02-15": (0.40, 0.04, 2.40),
 }
 
