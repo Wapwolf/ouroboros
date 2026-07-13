@@ -120,3 +120,18 @@ def test_vps_launcher_main_refuses_the_colab_drive_default(monkeypatch):
 
     monkeypatch.delenv("OUROBOROS_HOME", raising=False)
     assert vps_launcher.main() == 2
+
+
+def test_vps_launcher_accepts_legit_path_with_content_segment(monkeypatch, tmp_path):
+    """Finding #3: the home guard must not false-reject a legitimate VPS path
+    just because a directory segment happens to be named 'content'
+    (e.g. /srv/content-team/ouroboros). Only the actual Colab Drive default is
+    refused."""
+    import vps_launcher
+
+    # A path with an exact 'content' segment (the over-broad guard's trigger).
+    legit = tmp_path / "content" / "ouroboros"
+    legit.mkdir(parents=True)
+    monkeypatch.setenv("OUROBOROS_HOME", str(legit))
+    # A legit path with a 'content' component must NOT be refused (returns 0).
+    assert vps_launcher.main() == 0

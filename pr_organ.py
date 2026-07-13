@@ -39,11 +39,15 @@ def tag_untrusted_if_needed(entry, event_type):
 
 
 class PROrgan:
-    def __init__(self, guardian, *, draft_fn):
+    def __init__(self, guardian, *, draft_fn, remember_fn=None):
         self._guardian = guardian
         # draft_fn(event) -> text. In production this is the persona-driven
         # LLM drafting; injected so the wake cycle is testable without a model.
         self._draft_fn = draft_fn
+        # remember_fn(entry) records an event's content to AMI's memory. Injected
+        # so the wake cycle applies the R20 untrusted tag on the way in, rather
+        # than leaving tagging to a separate call a self-evolution might skip.
+        self._remember = remember_fn
 
     def run_once(self):
         """One wake cycle: fetch session, draft, submit, report completion.
@@ -62,6 +66,17 @@ class PROrgan:
                 event.get("version"), CONTRACT_VERSION,
             )
             return False
+
+        # Record the event's content to memory, tagging non-owner (subscriber)
+        # content untrusted (R20) as it enters — so a later evolution cycle
+        # touching it surfaces a diff to the owner. Applied in the wake cycle,
+        # not as a separate call, so the tag is on by default.
+        if self._remember is not None:
+            entry = tag_untrusted_if_needed(
+                {"text": event.get("content", {}).get("text", "")},
+                event_type=event.get("type", ""),
+            )
+            self._remember(entry)
 
         text = self._draft_fn(event)[:TELEGRAM_TEXT_LIMIT]
         self._guardian.submit_draft({

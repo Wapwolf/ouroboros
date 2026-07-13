@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime
 import logging
+import os
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -45,24 +46,70 @@ def get_tg() -> "TelegramClient":
 # TelegramClient
 # ---------------------------------------------------------------------------
 
+def _direct_telegram_allowed() -> bool:
+    """Whether the fork may talk to Telegram directly. True only on the legacy
+    Colab path (google.colab importable) or when the explicit escape hatch
+    OUROBOROS_ALLOW_DIRECT_TELEGRAM=1 is set. False on the VPS, where the
+    guardian is the sole Telegram client and this fork client is defused."""
+    if os.environ.get("OUROBOROS_ALLOW_DIRECT_TELEGRAM") == "1":
+        return True
+    try:
+        import google.colab  # noqa: F401  (import probe only)
+        return True
+    except Exception:
+        return False
+
+
 class TelegramClient:
     def __init__(self, token: str):
+        # DEFUSED BY CONSTRUCTION (U10, guardian integration). On the VPS the
+        # guardian is the SOLE Telegram client; AMI reaches the world only
+        # through the guardian IPC seam. The WHOLE client is un-startable, not
+        # just its polling path — otherwise an evolved AMI could construct it and
+        # call send_message/send_photo directly, reaching the channel with words
+        # the owner never approved. Refusing at construction means neither the
+        # ingress (get_updates, download_file_base64) nor the egress
+        # (send_message, send_photo, send_chat_action) surface is reachable, so
+        # the containment guarantee does not rest on AMI declining to call a
+        # method it can reach.
+        #
+        # The legacy Colab path (colab_launcher.py — the sole caller, which never
+        # runs on the VPS) stays untouched and functional: the client is allowed
+        # only where google.colab is importable, OR where the explicit escape
+        # hatch OUROBOROS_ALLOW_DIRECT_TELEGRAM=1 is set. On the VPS neither holds
+        # (no google.colab, flag unset), so the client is un-startable by
+        # construction — the containment guarantee does not rest on AMI declining
+        # to call a send method it could otherwise reach.
+        if not _direct_telegram_allowed():
+            raise RuntimeError(
+                "TelegramClient is defused on the guardian integration path — "
+                "AMI reaches the world only through the guardian IPC seam, never "
+                "by talking to Telegram directly."
+            )
         self.base = f"https://api.telegram.org/bot{token}"
         self._token = token
 
     def get_updates(self, offset: int, timeout: int = 10) -> List[Dict[str, Any]]:
-        # DEFUSED (U10, guardian integration): on the VPS the guardian is the
-        # SOLE Telegram client, and AMI reaches the world only through the
-        # guardian IPC seam. AMI must never poll Telegram directly — a message
-        # AMI hasn't been released can never reach it, and no word AMI drafts can
-        # reach the channel without owner approval. This method refuses by
-        # construction so the guarantee does not rest on AMI declining to call
-        # it. (Telegram allows one poller per token anyway; the guardian is it.)
-        raise RuntimeError(
-            "Telegram polling is defused on the guardian integration path — "
-            "AMI reaches the world only through the guardian IPC seam, never by "
-            "polling Telegram directly."
-        )
+        last_err = "unknown"
+        for attempt in range(3):
+            try:
+                r = requests.get(
+                    f"{self.base}/getUpdates",
+                    params={"offset": offset, "timeout": timeout,
+                            "allowed_updates": ["message", "edited_message"]},
+                    timeout=timeout + 5,
+                )
+                r.raise_for_status()
+                data = r.json()
+                if data.get("ok") is not True:
+                    raise RuntimeError(f"Telegram getUpdates failed: {data}")
+                return data.get("result") or []
+            except Exception as e:
+                last_err = repr(e)
+                if attempt < 2:
+                    import time
+                    time.sleep(0.8 * (attempt + 1))
+        raise RuntimeError(f"Telegram getUpdates failed after retries: {last_err}")
 
     def send_message(self, chat_id: int, text: str, parse_mode: str = "") -> Tuple[bool, str]:
         last_err = "unknown"

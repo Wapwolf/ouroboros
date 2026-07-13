@@ -13,12 +13,28 @@ Run (UTF-8): PYTHONUTF8=1 python -m pytest tests/test_telegram_defused.py
 import pytest
 
 
-def test_get_updates_polling_is_defused():
-    """The fork's Telegram polling (get_updates) must raise on the VPS path so
-    AMI cannot poll Telegram directly — the guardian is the only poller."""
+def test_telegram_client_construction_is_defused_by_default(monkeypatch):
+    """The whole TelegramClient is un-startable by default on the guardian path:
+    even CONSTRUCTING it raises, so neither polling (get_updates) nor sending
+    (send_message/send_photo/...) is reachable. Defusing only the polling path
+    left the send methods armed — an evolved AMI could construct the client and
+    send to the channel, bypassing owner approval (the P0 the review found). The
+    guarantee must not rest on AMI declining to call a send method it can reach."""
     from supervisor.telegram import TelegramClient
 
-    client = TelegramClient(token="unused")
+    monkeypatch.delenv("OUROBOROS_ALLOW_DIRECT_TELEGRAM", raising=False)
     with pytest.raises(RuntimeError) as exc:
-        client.get_updates(offset=0)
-    assert "guardian" in str(exc.value).lower() or "defused" in str(exc.value).lower()
+        TelegramClient(token="unused")
+    msg = str(exc.value).lower()
+    assert "guardian" in msg or "defused" in msg
+
+
+def test_legacy_colab_path_can_opt_in_to_direct_telegram(monkeypatch):
+    """The legacy Colab launcher (which is the SOLE caller and never runs on the
+    VPS) can still construct the client by explicitly opting in. The VPS path
+    never sets this flag, so the default-defused guarantee holds there."""
+    from supervisor.telegram import TelegramClient
+
+    monkeypatch.setenv("OUROBOROS_ALLOW_DIRECT_TELEGRAM", "1")
+    client = TelegramClient(token="unused")  # must not raise under the opt-in
+    assert client is not None

@@ -137,3 +137,31 @@ def test_subscriber_content_is_tagged_untrusted_for_memory(monkeypatch):
 
     post = tag_untrusted_if_needed({"text": "hi"}, event_type="channel_post")
     assert post.get("untrusted", False) is False
+
+
+def test_run_once_records_subscriber_content_untrusted():
+    """Finding #4: the R20 tag must actually be applied in the wake cycle, not
+    only tested in isolation. When the organ works a subscriber_message, it hands
+    the memory sink an untrusted-tagged record."""
+    from pr_organ import PROrgan
+
+    # A subscriber_message wake payload.
+    wake = None
+    for c in _load_vectors()["valid"]:
+        if c["schema"] == "event.json" and c["payload"].get("type") == "subscriber_message":
+            wake = c["payload"]
+            break
+    assert wake is not None, "need a subscriber_message vector"
+    stub = GuardianStub(wake)
+
+    recorded = []
+    organ = PROrgan(
+        stub,
+        draft_fn=lambda ev: "a reply",
+        remember_fn=recorded.append,
+    )
+    organ.run_once()
+
+    # The recorded memory entry for subscriber content is tagged untrusted (R20).
+    assert recorded, "the organ must record the event's content to memory"
+    assert recorded[0].get("untrusted") is True

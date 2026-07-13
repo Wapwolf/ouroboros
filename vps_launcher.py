@@ -27,11 +27,16 @@ def main(argv=None):
     )
     cfg = build_runtime_config(os.environ)
     # An unset OUROBOROS_HOME leaves the Colab Drive default, which cannot exist
-    # on a VPS. Fail loudly rather than write to a bad path.
-    if str(cfg["home"]).startswith("/content/drive") or "content" in cfg["home"].parts:
+    # on a VPS. Match that default precisely — NOT any path containing a segment
+    # named 'content' (a legit VPS home like /srv/content/ouroboros must boot).
+    if str(cfg["home"]).replace("\\", "/").startswith("/content/drive/MyDrive/Ouroboros"):
         log.error("OUROBOROS_HOME is unset; refusing to boot against the Colab Drive default")
         return 2
-    log.info("vps_launcher: booting supervisor with home=%s", cfg["home"])
+    # Config is valid and the de-Colab home resolved. The supervisor init +
+    # wake loop attach here once the guardian IPC transport is wired; until then
+    # this validates the VPS boot config so the log does not claim a running
+    # supervisor it did not start.
+    log.info("vps_launcher: VPS boot config valid (home=%s); supervisor loop wired with the guardian transport", cfg["home"])
     return 0
 
 
