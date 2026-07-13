@@ -21,7 +21,14 @@ log = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Module-level config (set via init())
 # ---------------------------------------------------------------------------
-DRIVE_ROOT: pathlib.Path = pathlib.Path("/content/drive/MyDrive/Ouroboros")
+# Workspace root: OUROBOROS_HOME (the VPS path) overrides the Colab Drive
+# default, so the supervisor boots on a plain Linux host with no google.colab.
+# The Drive default is preserved for the legacy Colab path. init() can still
+# override at runtime; this makes the module-level default correct even before
+# init() runs.
+DRIVE_ROOT: pathlib.Path = pathlib.Path(
+    os.environ.get("OUROBOROS_HOME", "/content/drive/MyDrive/Ouroboros")
+)
 STATE_PATH: pathlib.Path = DRIVE_ROOT / "state" / "state.json"
 STATE_LAST_GOOD_PATH: pathlib.Path = DRIVE_ROOT / "state" / "state.last_good.json"
 STATE_LOCK_PATH: pathlib.Path = DRIVE_ROOT / "locks" / "state.lock"

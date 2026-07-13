@@ -108,10 +108,17 @@ class LLMClient:
     def __init__(
         self,
         api_key: Optional[str] = None,
-        base_url: str = "https://openrouter.ai/api/v1",
+        base_url: Optional[str] = None,
     ):
         self._api_key = api_key or os.environ.get("OPENROUTER_API_KEY", "")
-        self._base_url = base_url
+        # R14: the OpenRouter base URL is an env-overridable seam so the model
+        # backend stays swappable through configuration. Precedence: explicit
+        # arg > OPENROUTER_BASE_URL env > today's default (unchanged when unset).
+        self._base_url = (
+            base_url
+            or os.environ.get("OPENROUTER_BASE_URL")
+            or "https://openrouter.ai/api/v1"
+        )
         self._client = None
 
     def _get_client(self):

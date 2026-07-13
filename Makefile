@@ -1,7 +1,12 @@
 # Ouroboros — common development commands
-# Usage: make test, make lint, make health
+# Usage: make run, make test, make lint, make health
 
-.PHONY: test lint health clean
+.PHONY: run test lint health clean
+
+# Boot the supervisor on a plain Linux host (VPS), no google.colab. Requires
+# OUROBOROS_HOME to point at the workspace (see the AMIRobot guardian stack).
+run:
+	OUROBOROS_HOME=$${OUROBOROS_HOME:-$$PWD/.ouroboros_home} python3 -m vps_launcher
 
 # Run smoke tests (fast, no external deps needed at runtime)
 test:
