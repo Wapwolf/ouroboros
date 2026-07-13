@@ -1,0 +1,21 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "guardian-ami/v1/ack.json",
+  "title": "Submission acknowledgement (guardian -> AMI)",
+  "description": "The guardian's response when it accepts a draft/reply/completion submission. result=accepted for a first submission; result=replay for a duplicate event_id (idempotent — the guardian took no new action, KTD-4). Both are success; AMI treats replay as confirmation its earlier submission landed.",
+  "type": "object",
+  "required": ["version", "event_id", "result"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "type": "integer", "const": 1 },
+    "event_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "result": {
+      "type": "string",
+      "enum": ["accepted", "replay"]
+    }
+  }
+}

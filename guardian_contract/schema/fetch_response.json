@@ -1,0 +1,30 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "guardian-ami/v1/fetch_response.json",
+  "title": "Fetch-session response (guardian -> AMI)",
+  "description": "The guardian's answer when AMI fetches its session. Either a wake payload (an event to work) or the no-pending-session outcome, which tells a started-but-idle AMI to exit cleanly. This is exactly the state a stray container start produces (KTD-9/U8): compose creates the ami container stopped, the guardian is the only starter, but a manual/errant start must not hang.",
+  "type": "object",
+  "required": ["version", "status"],
+  "properties": {
+    "version": { "type": "integer", "const": 1 },
+    "status": {
+      "type": "string",
+      "enum": ["session", "no-pending-session"]
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "status": { "const": "session" },
+        "event": { "$ref": "event.json" }
+      },
+      "required": ["event"]
+    },
+    {
+      "properties": {
+        "status": { "const": "no-pending-session" }
+      },
+      "not": { "required": ["event"] }
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "guardian-ami/v1/session.json",
+  "title": "Session completion (AMI -> guardian)",
+  "description": "AMI's end-of-session signal. Carries the spend report the guardian's budget ledger decrements by (KTD-6). A session that never sends this (crash, timeout, kill) is charged a conservative estimate instead, so the wake gate stays pessimistic.",
+  "type": "object",
+  "required": ["version", "event_id", "spend"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "event_id": {
+      "description": "The event whose session is completing.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "spend": {
+      "description": "Self-reported spend for this session. Summed from Claude Code headless total_cost_usd plus OpenRouter usage. Honest-but-soft (KTD-6): the guardian trusts it but backstops with provider key caps.",
+      "type": "object",
+      "required": ["total_usd", "sources"],
+      "additionalProperties": false,
+      "properties": {
+        "total_usd": { "type": "number", "minimum": 0 },
+        "sources": {
+          "description": "Per-provider breakdown so drift between the sum and the components is auditable.",
+          "type": "object",
+          "additionalProperties": { "type": "number", "minimum": 0 }
+        }
+      }
+    }
+  }
+}

@@ -51,26 +51,18 @@ class TelegramClient:
         self._token = token
 
     def get_updates(self, offset: int, timeout: int = 10) -> List[Dict[str, Any]]:
-        last_err = "unknown"
-        for attempt in range(3):
-            try:
-                r = requests.get(
-                    f"{self.base}/getUpdates",
-                    params={"offset": offset, "timeout": timeout,
-                            "allowed_updates": ["message", "edited_message"]},
-                    timeout=timeout + 5,
-                )
-                r.raise_for_status()
-                data = r.json()
-                if data.get("ok") is not True:
-                    raise RuntimeError(f"Telegram getUpdates failed: {data}")
-                return data.get("result") or []
-            except Exception as e:
-                last_err = repr(e)
-                if attempt < 2:
-                    import time
-                    time.sleep(0.8 * (attempt + 1))
-        raise RuntimeError(f"Telegram getUpdates failed after retries: {last_err}")
+        # DEFUSED (U10, guardian integration): on the VPS the guardian is the
+        # SOLE Telegram client, and AMI reaches the world only through the
+        # guardian IPC seam. AMI must never poll Telegram directly — a message
+        # AMI hasn't been released can never reach it, and no word AMI drafts can
+        # reach the channel without owner approval. This method refuses by
+        # construction so the guarantee does not rest on AMI declining to call
+        # it. (Telegram allows one poller per token anyway; the guardian is it.)
+        raise RuntimeError(
+            "Telegram polling is defused on the guardian integration path — "
+            "AMI reaches the world only through the guardian IPC seam, never by "
+            "polling Telegram directly."
+        )
 
     def send_message(self, chat_id: int, text: str, parse_mode: str = "") -> Tuple[bool, str]:
         last_err = "unknown"

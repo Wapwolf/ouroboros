@@ -1,0 +1,32 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "guardian-ami/v1/draft.json",
+  "title": "Draft or reply submission (AMI -> guardian)",
+  "description": "AMI's output for one event. A draft (kind=draft) enters the approval queue keyed by event_id; a reply (kind=owner_reply) to an owner_message is delivered ungated (R18). The event_id is the idempotency key: a duplicate submission for the same event_id is a replay, not a second draft (KTD-4).",
+  "type": "object",
+  "required": ["version", "event_id", "kind", "text"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "event_id": {
+      "description": "The event this submission answers. Idempotency key: at most one pending draft per event_id.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "kind": {
+      "description": "draft = goes through owner approval (channel_post / subscriber_message). owner_reply = ungated delivery to the owner chat (owner_message, R18).",
+      "type": "string",
+      "enum": ["draft", "owner_reply"]
+    },
+    "text": {
+      "description": "The drafted text. Capped at Telegram's message limit; an over-limit draft is rejected (TEXT_TOO_LONG) rather than silently truncated.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    }
+  }
+}

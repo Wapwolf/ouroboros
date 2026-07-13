@@ -1,0 +1,101 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "guardian-ami/v1/event.json",
+  "title": "Wake payload (guardian -> AMI)",
+  "description": "The full session context the guardian delivers to AMI on wake. AMI cannot query guardian internals (R15), so everything it needs for this session is here.",
+  "type": "object",
+  "required": ["version", "event_id", "type", "session_type", "content", "context"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "description": "Contract version integer. AMI rejects a payload whose version it does not implement (WRONG_VERSION).",
+      "type": "integer",
+      "const": 1
+    },
+    "event_id": {
+      "description": "Stable idempotency key for this actionable event. Draft submissions reference it. Derived from chat+message identity, or media_group_id for albums.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "type": {
+      "description": "The actionable event kind. owner_message is the ungated F4 relay (R18): no approval card, expects an ungated reply.",
+      "type": "string",
+      "enum": ["channel_post", "subscriber_message", "owner_message"]
+    },
+    "session_type": {
+      "description": "Selects the guardian's KTD-9 hard timeout. draft/reply/owner_chat get the short timeout; evolve gets the long owner-configurable one.",
+      "type": "string",
+      "enum": ["draft", "reply", "owner_chat", "evolve"]
+    },
+    "content": {
+      "description": "The material AMI drafts against. Text may be empty for a media-only post; media descriptors then carry the substance.",
+      "type": "object",
+      "required": ["text", "media"],
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "media": {
+          "description": "Media-type descriptors for a post/message (e.g. 'photo, no caption'). Empty for text-only.",
+          "type": "array",
+          "items": { "type": "string", "maxLength": 128 },
+          "maxItems": 32
+        }
+      }
+    },
+    "context": {
+      "description": "Everything AMI needs about the session state, because it cannot query the guardian (R15).",
+      "type": "object",
+      "required": ["toggles", "budget_hint", "queued_count", "redraft"],
+      "additionalProperties": false,
+      "properties": {
+        "toggles": {
+          "type": "object",
+          "required": ["web_search", "backfill"],
+          "additionalProperties": false,
+          "properties": {
+            "web_search": { "type": "boolean" },
+            "backfill": { "type": "boolean" }
+          }
+        },
+        "budget_hint": {
+          "description": "Advisory remaining-budget signal (guardian-owned ledger, R12). AMI cannot enforce it; the guardian does.",
+          "type": "object",
+          "required": ["remaining_usd", "exhausted"],
+          "additionalProperties": false,
+          "properties": {
+            "remaining_usd": { "type": "number", "minimum": 0 },
+            "exhausted": { "type": "boolean" }
+          }
+        },
+        "queued_count": {
+          "description": "How many further actionable events are waiting behind this one (serial FIFO, R17).",
+          "type": "integer",
+          "minimum": 0
+        },
+        "redraft": {
+          "description": "Present only when this wake is a redraft after an owner rejection; carries the rejection context (F2).",
+          "type": ["object", "null"],
+          "required": ["attempt", "owner_reason"],
+          "additionalProperties": false,
+          "properties": {
+            "attempt": {
+              "description": "1-based redraft attempt number. The guardian stops auto-resubmitting after 3 (F2).",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3
+            },
+            "owner_reason": {
+              "description": "The owner's rejection reason, or empty when they rejected with no reason.",
+              "type": "string",
+              "maxLength": 4096
+            }
+          }
+        }
+      }
+    }
+  }
+}

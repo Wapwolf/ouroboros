@@ -1,0 +1,27 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "guardian-ami/v1/rejection.json",
+  "title": "Machine-readable rejection (guardian -> AMI)",
+  "description": "The guardian's response when it refuses an AMI submission. Every rejection carries a named, machine-readable code so AMI can branch without parsing prose. A duplicate submission is NOT a rejection — it returns an idempotent replay acknowledgement (see draft.json / KTD-4).",
+  "type": "object",
+  "required": ["version", "code", "message"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "type": "integer", "const": 1 },
+    "code": {
+      "type": "string",
+      "enum": [
+        "WRONG_VERSION",
+        "MALFORMED",
+        "UNKNOWN_EVENT",
+        "TEXT_TOO_LONG",
+        "AUTH_FAILED"
+      ]
+    },
+    "message": {
+      "description": "Human-readable detail for logs. Never load-bearing — AMI branches on code.",
+      "type": "string",
+      "maxLength": 512
+    }
+  }
+}
