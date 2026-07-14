@@ -39,7 +39,7 @@ def tag_untrusted_if_needed(entry, event_type):
 
 
 class PROrgan:
-    def __init__(self, guardian, *, draft_fn, remember_fn=None):
+    def __init__(self, guardian, *, draft_fn, remember_fn=None, spend_fn=None):
         self._guardian = guardian
         # draft_fn(event) -> text. In production this is the persona-driven
         # LLM drafting; injected so the wake cycle is testable without a model.
@@ -48,6 +48,12 @@ class PROrgan:
         # so the wake cycle applies the R20 untrusted tag on the way in, rather
         # than leaving tagging to a separate call a self-evolution might skip.
         self._remember = remember_fn
+        # spend_fn() -> the wake's spend report for the completion envelope
+        # ({"total_usd": ..., "sources": {...}}). Injected so the launcher can
+        # self-report the real OpenRouter drafting cost the guardian's budget
+        # ledger decrements by (KTD-6) — a hardcoded zero would silently
+        # undercount. Defaults to the zero report so stubs need no change.
+        self._spend_fn = spend_fn
 
     def run_once(self):
         """One wake cycle: fetch session, draft, submit, report completion.
@@ -86,9 +92,15 @@ class PROrgan:
             "text": text,
         })
 
+        # The completion's spend is AMI's per-wake cost self-report (KTD-6):
+        # the injected accumulator's figure when wired, the zero report when not.
+        if self._spend_fn is not None:
+            spend = self._spend_fn()
+        else:
+            spend = {"total_usd": 0.0, "sources": {}}
         self._guardian.report_completion({
             "version": CONTRACT_VERSION,
             "event_id": event["event_id"],
-            "spend": {"total_usd": 0.0, "sources": {}},
+            "spend": spend,
         })
         return True

@@ -128,10 +128,19 @@ def test_vps_launcher_accepts_legit_path_with_content_segment(monkeypatch, tmp_p
     (e.g. /srv/content-team/ouroboros). Only the actual Colab Drive default is
     refused."""
     import vps_launcher
+    from tests.test_guardian_client import FakeGuardian
 
     # A path with an exact 'content' segment (the over-broad guard's trigger).
     legit = tmp_path / "content" / "ouroboros"
     legit.mkdir(parents=True)
     monkeypatch.setenv("OUROBOROS_HOME", str(legit))
-    # A legit path with a 'content' component must NOT be refused (returns 0).
-    assert vps_launcher.main() == 0
+    # main (U16) runs a real wake cycle now, so give it a guardian answering
+    # no-pending-session — the clean stray-start exit proves the guard passed.
+    guardian = FakeGuardian()
+    try:
+        monkeypatch.setenv("GUARDIAN_IPC_URL", guardian.url)
+        monkeypatch.setenv("GUARDIAN_IPC_TOKEN", guardian.token)
+        # A legit path with a 'content' component must NOT be refused (returns 0).
+        assert vps_launcher.main() == 0
+    finally:
+        guardian.close()

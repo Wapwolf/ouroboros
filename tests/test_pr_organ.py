@@ -139,6 +139,29 @@ def test_subscriber_content_is_tagged_untrusted_for_memory(monkeypatch):
     assert post.get("untrusted", False) is False
 
 
+def test_completion_spend_comes_from_the_injected_spend_fn():
+    """KTD-6: the completion's spend is AMI's per-wake cost self-report — the
+    guardian's budget ledger decrements by it, so a hardcoded zero silently
+    undercounts. The organ takes an injected spend_fn (the launcher wires the
+    real OpenRouter accumulator) and reports what it returns at completion
+    time; without one, the zero report stays so stubs need no change."""
+    from pr_organ import PROrgan
+
+    wake = _channel_post_wake()
+    stub = GuardianStub(wake)
+    organ = PROrgan(
+        stub,
+        draft_fn=lambda ev: "a comment",
+        spend_fn=lambda: {"total_usd": 0.0123, "sources": {"openrouter": 0.0123}},
+    )
+
+    organ.run_once()
+
+    assert stub.completions[0]["spend"] == {
+        "total_usd": 0.0123, "sources": {"openrouter": 0.0123}
+    }
+
+
 def test_run_once_records_subscriber_content_untrusted():
     """Finding #4: the R20 tag must actually be applied in the wake cycle, not
     only tested in isolation. When the organ works a subscriber_message, it hands
