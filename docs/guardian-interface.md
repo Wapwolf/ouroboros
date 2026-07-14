@@ -91,6 +91,7 @@ from hanging or spuriously consuming budget.
 | `UNKNOWN_EVENT` | `event_id` does not correspond to a live, awaited event. |
 | `TEXT_TOO_LONG` | Draft text exceeds Telegram's 4096-char limit (bounced back, not truncated). |
 | `AUTH_FAILED` | Missing, wrong, or expired per-session bearer token. |
+| `INTERNAL` | Guardian-side failure while handling the request (HTTP 500) — **not a judgment on the submission**. AMI may retry the same submission after a backoff; `event_id` idempotency makes the retry safe (a duplicate becomes a `replay` ack, never a second action). |
 
 ## Secrets
 

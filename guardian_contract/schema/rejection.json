@@ -15,7 +15,8 @@
         "MALFORMED",
         "UNKNOWN_EVENT",
         "TEXT_TOO_LONG",
-        "AUTH_FAILED"
+        "AUTH_FAILED",
+        "INTERNAL"
       ]
     },
     "message": {

@@ -173,6 +173,12 @@
       "schema": "rejection.json",
       "rejection_code": "AUTH_FAILED",
       "payload": { "version": 1, "code": "AUTH_FAILED", "message": "missing or expired session bearer token" }
+    },
+    {
+      "name": "internal-failure rejection (guardian-side, not AMI's fault)",
+      "schema": "rejection.json",
+      "rejection_code": "INTERNAL",
+      "payload": { "version": 1, "code": "INTERNAL", "message": "request could not be processed" }
     }
   ],
 
