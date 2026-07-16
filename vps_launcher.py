@@ -12,6 +12,7 @@ colab_bootstrap_shim.py are untouched.
 from __future__ import annotations
 
 import logging
+import math
 import os
 import pathlib
 import sys
@@ -43,6 +44,14 @@ class SpendTracker:
 
     def spend(self):
         cost = float(self._total.get("cost") or 0.0)
+        # The guardian rejects a non-finite/negative total_usd as MALFORMED
+        # (its budget gate would be poisoned by NaN) — and a rejected
+        # completion is never charged, riding to the KTD-9 timeout instead.
+        # If OpenRouter's usage ever carries a garbage cost, clamp to 0.0 so
+        # the envelope stays valid; the guardian's pessimistic estimate is
+        # the accounting backstop, not this self-report.
+        if not math.isfinite(cost) or cost < 0:
+            cost = 0.0
         return {"total_usd": cost, "sources": {"openrouter": cost}}
 
 # What the persona drafting is asked to do per wake event type (F1 comments,

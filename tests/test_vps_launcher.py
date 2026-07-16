@@ -250,3 +250,20 @@ def test_main_fails_loudly_when_the_guardian_is_unreachable(monkeypatch, tmp_pat
     exit_code = vps_launcher.main()
 
     assert exit_code == 1
+
+
+def test_spend_tracker_clamps_non_finite_and_negative_costs():
+    """Guardian hardening counterpart (AMIRobot 2026-07-16 review #1): the
+    guardian rejects a non-finite/negative spend.total_usd as MALFORMED — a
+    rejected completion is never charged and the session rides to the KTD-9
+    timeout. If OpenRouter's usage ever carries a garbage cost, the tracker
+    must still emit a valid envelope (clamped to 0.0) rather than a rejected
+    one; the guardian's estimate charge is the pessimistic backstop."""
+    from vps_launcher import SpendTracker
+
+    for garbage in (float("nan"), float("inf"), -1.0):
+        tracker = SpendTracker()
+        tracker.add({"cost": garbage})
+        spend = tracker.spend()
+        assert spend["total_usd"] == 0.0
+        assert spend["sources"]["openrouter"] == 0.0
