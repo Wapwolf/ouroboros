@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import pathlib
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Set
 
 from ouroboros.utils import safe_relpath
 
@@ -133,7 +133,24 @@ class ToolRegistry:
     def available_tools(self) -> List[str]:
         return [e.name for e in self._entries.values()]
 
-    def schemas(self, core_only: bool = False) -> List[Dict[str, Any]]:
+    def schemas(self, core_only: bool = False, only: Optional[Set[str]] = None) -> List[Dict[str, Any]]:
+        """Return OpenAI-format tool schemas.
+
+        Args:
+            core_only: if True, filter to CORE_TOOL_NAMES (+ discovery meta-tools).
+            only: if given, filter to exactly this name set (+ discovery
+                meta-tools) INSTEAD of CORE_TOOL_NAMES. Lets a caller (e.g. an
+                evolve wake, see KTD-7) restrict the schema to a tool set that
+                is not a subset of CORE_TOOL_NAMES -- e.g. apply_diff, which
+                is deliberately not a core tool for every other caller. Takes
+                precedence over core_only when both are supplied.
+        """
+        if only is not None:
+            return [
+                {"type": "function", "function": e.schema}
+                for e in self._entries.values()
+                if e.name in only or e.name in ("list_available_tools", "enable_tools")
+            ]
         if not core_only:
             return [{"type": "function", "function": e.schema} for e in self._entries.values()]
         # Core tools + meta-tools for discovering/enabling extended tools

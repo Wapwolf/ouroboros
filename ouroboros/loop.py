@@ -14,7 +14,7 @@ import queue
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import logging
 
@@ -611,6 +611,7 @@ def run_llm_loop(
     event_queue: Optional[queue.Queue] = None,
     initial_effort: str = "medium",
     drive_root: Optional[pathlib.Path] = None,
+    tool_names: Optional[Set[str]] = None,
 ) -> Tuple[str, Dict[str, Any], Dict[str, Any]]:
     """
     Core LLM-with-tools loop.
@@ -621,6 +622,11 @@ def run_llm_loop(
     Args:
         budget_remaining_usd: If set, forces completion when task cost exceeds 50% of this budget
         initial_effort: Initial reasoning effort level (default "medium")
+        tool_names: If set, restricts the assembled tool schema to exactly this
+            name set (plus the always-on discovery meta-tools), instead of the
+            default CORE_TOOL_NAMES-filtered set (see ToolRegistry.schemas'
+            `only` parameter, KTD-7). Defaults to None, which preserves the
+            exact default schema every existing caller has always received.
 
     Returns: (final_text, accumulated_usage, llm_trace)
     """
@@ -635,8 +641,10 @@ def run_llm_loop(
     from ouroboros.tools import tool_discovery as _td
     _td.set_registry(tools)
 
-    # Selective tool schemas: core set + meta-tools for discovery.
-    tool_schemas = tools.schemas(core_only=True)
+    # Selective tool schemas: core set + meta-tools for discovery, unless the
+    # caller supplied an explicit restricted tool_names set (e.g. an evolve
+    # wake's native/CLI edit-seam gate, KTD-7).
+    tool_schemas = tools.schemas(core_only=True, only=tool_names)
     tool_schemas, _enabled_extra_tools = _setup_dynamic_tools(tools, tool_schemas, messages)
 
     # Set budget tracking on tool context for real-time usage events
