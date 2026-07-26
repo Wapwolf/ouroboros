@@ -503,6 +503,67 @@ def test_main_still_takes_the_draft_path_for_non_evolve_wakes(
     assert len(llm.calls) == 1   # the draft path ran exactly as before
 
 
+def test_evolve_tools_commit_to_the_same_branch_the_wake_runs_on(
+    vps_env, guardian, monkeypatch, tmp_path
+):
+    """The git tools commit and push to ctx.branch_dev, which ToolRegistry
+    hardcodes to "ouroboros" — it does NOT read OUROBOROS_BRANCH, the variable
+    the entrypoint actually checks out. Left unaligned, a box tracking any
+    other branch would have repo_write_commit `git checkout ouroboros` MID-WAKE
+    (switching away from the checked-out tree) and push there, while the
+    unpushed-commit reset watched origin/<the-real-branch> and saw nothing to
+    clean. Both halves must read the same branch."""
+    import vps_launcher
+
+    repo = _workspace_clone(tmp_path, branch="release")
+    monkeypatch.setenv("OUROBOROS_CODE_DIR", str(repo))
+    monkeypatch.setenv("OUROBOROS_BRANCH", "release")
+    guardian.script("/session", 200,
+                    {"version": 1, "status": "session", "event": _evolve_wake()})
+    monkeypatch.setattr(vps_launcher, "LLMClient", lambda: FakeLLM())
+    loop = RecordingLoop()
+    monkeypatch.setattr(vps_launcher, "run_llm_loop", loop)
+
+    assert vps_launcher.main() == 0
+
+    (call,) = loop.calls
+    assert call["tools"]._ctx.branch_dev == "release"
+    assert call["tools"]._ctx.repo_dir == repo
+
+
+def test_evolve_fn_warns_when_it_cannot_tell_what_was_pushed(tmp_path, caplog):
+    """"Nothing is ahead of the remote" and "I could not ask git" are different
+    answers that both look falsy. A workspace with no remote-tracking ref (a
+    clone that lost its origin, a branch never pushed) cannot be checked for
+    unpushed commits, so the reset fails OPEN — it must not blind-reset a tree
+    it cannot reason about. But it must SAY so: silently skipping the R3
+    cleanup is how a stray commit reaches the next wake unnoticed."""
+    import logging
+    import subprocess
+
+    import vps_launcher
+
+    repo = tmp_path / "no-remote"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-b", "ouroboros", str(repo)],
+                   check=True, capture_output=True)
+    (repo / "seed.txt").write_text("seed\n", encoding="utf-8")
+    _git(repo, "add", "seed.txt")
+    _git(repo, "commit", "-m", "seed")
+
+    loop = RecordingLoop()
+    evolve_fn = vps_launcher.build_evolve_fn(
+        FakeLLM(), tools=object(), repo_dir=repo, branch="ouroboros",
+        drive_logs=tmp_path / "logs", run_loop=loop,
+    )
+
+    with caplog.at_level(logging.WARNING):
+        evolve_fn(_evolve_wake())
+
+    assert any("could not determine" in r.getMessage().lower()
+               for r in caplog.records if r.name == "vps_launcher")
+
+
 def test_spend_tracker_clamps_non_finite_and_negative_costs():
     """Guardian hardening counterpart (AMIRobot 2026-07-16 review #1): the
     guardian rejects a non-finite/negative spend.total_usd as MALFORMED — a

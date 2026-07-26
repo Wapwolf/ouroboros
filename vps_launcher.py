@@ -29,7 +29,7 @@ from ouroboros.llm import LLMClient, add_usage
 from ouroboros.loop import run_llm_loop
 from ouroboros.memory import Memory
 from ouroboros.tools.evolve_tools import evolve_tool_names_for_env
-from ouroboros.tools.registry import ToolRegistry
+from ouroboros.tools.registry import ToolContext, ToolRegistry
 from pr_organ import PROrgan, TELEGRAM_TEXT_LIMIT
 from supervisor import state
 
@@ -132,11 +132,15 @@ here reaches the public channel: everything you say in public still goes \
 through your owner's approval gate exactly as before."""
 
 
-def _git_out(repo_dir, *args):
-    """Run a read-only git command in the workspace clone, returning stripped
-    stdout, or None when git fails (not a repo, no remote ref yet, no git
-    binary). Never raises: the reset below is a cleanup backstop, and a
-    backstop that explodes is worse than one that declines."""
+def _git(repo_dir, *args):
+    """Run a git command in the workspace clone, returning stripped stdout, or
+    None when git fails (not a repo, no remote-tracking ref yet, no git
+    binary). Note the two distinct falsy results: "" is a SUCCESSFUL command
+    with no output (what `reset` returns), None is a failure — so callers
+    testing for failure must check `is None`, not truthiness.
+
+    Never raises: the reset below is a cleanup backstop that runs in a
+    finally, and a backstop that explodes would mask the real error."""
     try:
         done = subprocess.run(
             ["git", *args], cwd=str(repo_dir),
@@ -168,15 +172,26 @@ def reset_unpushed_commits(repo_dir, branch, pre_tip):
     the wake."""
     if not pre_tip:
         return False
-    ahead = _git_out(repo_dir, "rev-list", f"origin/{branch}..HEAD")
+    ahead = _git(repo_dir, "rev-list", f"origin/{branch}..HEAD")
+    # "" (nothing ahead) and None (git could not answer) are both falsy but mean
+    # opposite things. Fail OPEN on None — never blind-reset a tree we cannot
+    # reason about — but say so, because a silently skipped cleanup is exactly
+    # how a stray commit reaches the next wake unnoticed.
+    if ahead is None:
+        log.warning(
+            "vps_launcher: could not determine whether %s is ahead of "
+            "origin/%s; leaving the workspace as-is, so any unpushed evolve "
+            "commit will survive into the next wake", repo_dir, branch,
+        )
+        return False
     if not ahead:
-        return False  # nothing unpushed (or no remote ref to compare against)
+        return False  # genuinely nothing unpushed
     log.warning(
         "vps_launcher: evolve wake left %d local commit(s) unpushed on %s; "
         "resetting to the pre-evolve tip %s so they do not survive into the "
         "next wake (R3)", len(ahead.splitlines()), branch, pre_tip[:12],
     )
-    if _git_out(repo_dir, "reset", "--hard", pre_tip) is None:
+    if _git(repo_dir, "reset", "--hard", pre_tip) is None:
         log.error("vps_launcher: could not reset the workspace to %s", pre_tip[:12])
         return False
     return True
@@ -214,7 +229,7 @@ def build_evolve_fn(llm, tools, *, repo_dir, branch, drive_logs, spend=None,
                 event.get("event_id"),
             )
 
-        pre_tip = _git_out(repo_dir, "rev-parse", "HEAD")
+        pre_tip = _git(repo_dir, "rev-parse", "HEAD")
         try:
             _text, usage, _trace = run_loop(
                 messages=[{"role": "user", "content": "\n\n".join(lines)}],
@@ -285,9 +300,20 @@ def main(argv=None):
     # common stray start that finds no pending session — must not pay that cost
     # for a path it never takes.
     def evolve_fn(event):
+        tools = ToolRegistry(repo_dir=code_dir, drive_root=cfg["home"])
+        # ToolRegistry builds its own context with branch_dev hardcoded to
+        # "ouroboros" — it does not read OUROBOROS_BRANCH. The git tools commit
+        # and push to ctx.branch_dev, so on a box tracking any other branch
+        # repo_write_commit would `git checkout ouroboros` MID-WAKE, switching
+        # away from the tree the entrypoint checked out and pushing there, while
+        # reset_unpushed_commits watched origin/<the real branch> and saw
+        # nothing to clean. Point both halves at the same branch.
+        tools.set_context(ToolContext(
+            repo_dir=code_dir, drive_root=cfg["home"], branch_dev=branch,
+        ))
         return build_evolve_fn(
             LLMClient(),
-            tools=ToolRegistry(repo_dir=code_dir, drive_root=cfg["home"]),
+            tools=tools,
             repo_dir=code_dir,
             branch=branch,
             drive_logs=cfg["home"] / "logs",
