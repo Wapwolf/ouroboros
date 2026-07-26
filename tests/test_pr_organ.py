@@ -188,3 +188,73 @@ def test_run_once_records_subscriber_content_untrusted():
     # The recorded memory entry for subscriber content is tagged untrusted (R20).
     assert recorded, "the organ must record the event's content to memory"
     assert recorded[0].get("untrusted") is True
+
+
+# --- U5: evolve branch (session_type == "evolve") ------------------------
+#
+# An evolve wake takes a different path than draft/reply/owner-chat wakes:
+# instead of the single-shot draft_fn + submit_draft("kind": "draft"), it
+# runs the agentic edit loop (run_llm_loop) via an injected evolve_fn, and
+# reports completion DIRECTLY, skipping submit_draft entirely (Open Question
+# 1, resolved: evolve has no owner-facing draft text, and submit_draft would
+# be rejected for a type/session_type: evolve event anyway).
+
+
+def _evolve_wake():
+    for c in _load_vectors()["valid"]:
+        if c["schema"] == "event.json" and c["payload"].get("session_type") == "evolve":
+            return c["payload"]
+    raise AssertionError("no evolve session wake vector")
+
+
+def test_evolve_wake_runs_the_loop_and_skips_submit_draft():
+    """An evolve wake (session_type == 'evolve') runs the injected evolve_fn
+    (the agentic edit loop), never the single-shot draft_fn, and never
+    submits a draft — evolve produces no owner-facing text (Open Question 1).
+    Completion is still reported."""
+    from pr_organ import PROrgan
+
+    wake = _evolve_wake()
+    stub = GuardianStub(wake)
+
+    called = {"draft": 0, "evolve": 0}
+
+    def draft_fn(ev):
+        called["draft"] += 1
+        return "should never be used on an evolve wake"
+
+    def evolve_fn(ev):
+        called["evolve"] += 1
+        return {"total_usd": 0.0, "sources": {"openrouter": 0.0}}
+
+    worked = PROrgan(stub, draft_fn=draft_fn, evolve_fn=evolve_fn).run_once()
+
+    assert worked is True
+    assert called["evolve"] == 1          # the loop ran
+    assert called["draft"] == 0           # the single-shot draft path did NOT
+    assert stub.drafts == []              # submit_draft was skipped entirely
+    assert len(stub.completions) == 1     # completion is still reported
+    assert stub.completions[0]["event_id"] == wake["event_id"]
+
+
+def test_evolve_wake_reports_the_loops_real_spend():
+    """R6/KTD-6: the evolve completion's spend is the loop's real accumulated
+    cost (what evolve_fn returns), not the zero report and not the draft
+    path's spend_fn — the guardian's budget ledger decrements by it."""
+    from pr_organ import PROrgan
+
+    wake = _evolve_wake()
+    stub = GuardianStub(wake)
+
+    loop_spend = {"total_usd": 0.1234, "sources": {"openrouter": 0.1234}}
+    organ = PROrgan(
+        stub,
+        draft_fn=lambda ev: "unused",
+        evolve_fn=lambda ev: loop_spend,
+        # A draft-path spend_fn is present too; the evolve branch must NOT use it.
+        spend_fn=lambda: {"total_usd": 0.0, "sources": {"openrouter": 0.0}},
+    )
+
+    organ.run_once()
+
+    assert stub.completions[0]["spend"] == loop_spend
