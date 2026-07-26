@@ -19,9 +19,9 @@
       "maxLength": 256
     },
     "type": {
-      "description": "The actionable event kind. owner_message is the ungated F4 relay (R18): no approval card, expects an ungated reply.",
+      "description": "The actionable event kind. owner_message is the ungated F4 relay (R18): no approval card, expects an ungated reply. evolve is the owner-triggered /evolve wake (KTD-6): no approval card, no draft — AMI reports completion directly.",
       "type": "string",
-      "enum": ["channel_post", "subscriber_message", "owner_message"]
+      "enum": ["channel_post", "subscriber_message", "owner_message", "evolve"]
     },
     "session_type": {
       "description": "Selects the guardian's KTD-9 hard timeout. draft/reply/owner_chat get the short timeout; evolve gets the long owner-configurable one.",

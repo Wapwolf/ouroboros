@@ -252,6 +252,318 @@ def test_main_fails_loudly_when_the_guardian_is_unreachable(monkeypatch, tmp_pat
     assert exit_code == 1
 
 
+# --- U5: evolve wake wiring (build_evolve_fn + main's evolve branch) ------
+#
+# An evolve wake does NOT take the single-shot draft path. It runs the
+# agentic edit loop (run_llm_loop) with the U4 evolve tool set, wires the
+# wake's budget_hint into the loop's own spend cap (R4/KTD-4), and reports
+# the loop's REAL accumulated cost as the completion's spend (R6). The loop
+# itself is injected here so these tests prove the WIRING without a model:
+# what tool set, what task_type, what budget, what spend, and what happens
+# to a local commit that never reached the remote (R3 case 3).
+
+
+def _evolve_wake():
+    return _vector("evolve session wake payload")
+
+
+class RecordingLoop:
+    """Stands in for ouroboros.loop.run_llm_loop. Records the kwargs it was
+    called with (the whole point of these tests) and returns the real
+    (final_text, accumulated_usage, llm_trace) triple the loop returns."""
+
+    def __init__(self, usage=None, side_effect=None, raises=None):
+        self.calls = []
+        self._usage = usage if usage is not None else {"cost": 0.02}
+        self._side_effect = side_effect
+        self._raises = raises
+
+    def __call__(self, **kwargs):
+        self.calls.append(kwargs)
+        if self._side_effect is not None:
+            self._side_effect()
+        if self._raises is not None:
+            raise self._raises
+        return "evolve complete", dict(self._usage), {}
+
+
+def _git(repo, *args):
+    import subprocess
+
+    return subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        cwd=str(repo), capture_output=True, text=True, check=True,
+    ).stdout.strip()
+
+
+def _workspace_clone(tmp_path, branch="ouroboros"):
+    """A persistent per-box workspace clone with a real remote — the shape an
+    evolve wake actually runs against (AMI's clone is reused across wakes, not
+    a fresh per-wake checkout), so a stray local commit really would survive."""
+    import subprocess
+
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "--bare", "-b", branch, str(remote)],
+                   check=True, capture_output=True)
+    repo = tmp_path / "workspace"
+    subprocess.run(["git", "clone", str(remote), str(repo)],
+                   check=True, capture_output=True)
+    (repo / "seed.txt").write_text("seed\n", encoding="utf-8")
+    _git(repo, "add", "seed.txt")
+    _git(repo, "commit", "-m", "seed")
+    _git(repo, "push", "origin", branch)
+    return repo
+
+
+def test_evolve_fn_runs_the_loop_with_the_evolve_tool_set_and_budget(tmp_path):
+    """R2/R4/KTD-4: an evolve wake reaches run_llm_loop with (a) the U4 evolve
+    tool-name set — native seam by default, so apply_diff/repo_write_commit are
+    offered and claude_code_edit is NOT — (b) task_type 'evolution' so the
+    loop's existing cost category applies, and (c) the wake's own
+    budget_hint.remaining_usd as budget_remaining_usd, which is what arms the
+    loop's existing >50% hard stop. A missing budget wire would leave the
+    spend cap disarmed (None) while still looking like it ran."""
+    import vps_launcher
+
+    repo = _workspace_clone(tmp_path)
+    loop = RecordingLoop()
+    evolve_fn = vps_launcher.build_evolve_fn(
+        FakeLLM(), tools=object(), repo_dir=repo, branch="ouroboros",
+        drive_logs=tmp_path / "logs", run_loop=loop,
+    )
+
+    evolve_fn(_evolve_wake())
+
+    (call,) = loop.calls
+    assert call["task_type"] == "evolution"
+    # The wake vector's budget_hint.remaining_usd, wired through verbatim.
+    assert call["budget_remaining_usd"] == pytest.approx(15.00)
+    names = call["tool_names"]
+    assert "apply_diff" in names and "repo_write_commit" in names
+    assert "run_shell" in names            # the loop runs AMI's own tests
+    assert "claude_code_edit" not in names  # native seam excludes the CLI
+
+
+def test_evolve_fn_reports_the_loops_real_accumulated_cost(tmp_path):
+    """R6: the completion's spend is the loop's real accumulated cost, run
+    through SpendTracker so the guardian's finite/non-negative guard is
+    satisfied — not a hardcoded zero that would silently undercount the
+    budget ledger the guardian decrements by."""
+    import vps_launcher
+
+    repo = _workspace_clone(tmp_path)
+    loop = RecordingLoop(usage={"prompt_tokens": 900, "cost": 0.4242})
+    evolve_fn = vps_launcher.build_evolve_fn(
+        FakeLLM(), tools=object(), repo_dir=repo, branch="ouroboros",
+        drive_logs=tmp_path / "logs", run_loop=loop,
+    )
+
+    spend = evolve_fn(_evolve_wake())
+
+    assert spend["total_usd"] == pytest.approx(0.4242)
+    assert spend["sources"]["openrouter"] == pytest.approx(0.4242)
+
+
+def test_evolve_fn_resets_a_local_commit_that_never_reached_the_remote(tmp_path):
+    """R3 case 3, the case the plan's document review added: the model's own
+    tests passed so it called repo_write_commit (which commits locally
+    UNCONDITIONALLY), but the tool's independent pre-push pytest run failed —
+    "Committed locally but NOT pushed". Because AMI's workspace is a
+    PERSISTENT per-box clone reused across wakes, that stray commit would
+    survive into the next wake and silently become the code AMI runs, without
+    ever having passed the push gate. The wake must reset it away."""
+    import vps_launcher
+
+    repo = _workspace_clone(tmp_path)
+    pre_tip = _git(repo, "rev-parse", "HEAD")
+
+    def commits_without_pushing():
+        (repo / "evolved.py").write_text("# AMI's unpushed change\n", encoding="utf-8")
+        _git(repo, "add", "evolved.py")
+        _git(repo, "commit", "-m", "evolve: a change that failed the push gate")
+
+    loop = RecordingLoop(side_effect=commits_without_pushing)
+    evolve_fn = vps_launcher.build_evolve_fn(
+        FakeLLM(), tools=object(), repo_dir=repo, branch="ouroboros",
+        drive_logs=tmp_path / "logs", run_loop=loop,
+    )
+
+    evolve_fn(_evolve_wake())
+
+    assert _git(repo, "rev-parse", "HEAD") == pre_tip  # stray commit is gone
+    assert not (repo / "evolved.py").exists()          # and so is its content
+
+
+def test_evolve_fn_keeps_a_commit_that_did_reach_the_remote(tmp_path):
+    """R3 case 2 (the intended happy path): the model's tests passed AND the
+    push succeeded, so the tracked branch's remote genuinely advanced. The
+    reset must NOT fire here — undoing a successfully pushed evolution would
+    throw away the entire point of the wake and desync the clone from its
+    remote. This is the test that keeps the case-3 cleanup from overreaching."""
+    import vps_launcher
+
+    repo = _workspace_clone(tmp_path)
+
+    def commits_and_pushes():
+        (repo / "evolved.py").write_text("# AMI's pushed change\n", encoding="utf-8")
+        _git(repo, "add", "evolved.py")
+        _git(repo, "commit", "-m", "evolve: a change that passed the push gate")
+        _git(repo, "push", "origin", "ouroboros")
+
+    loop = RecordingLoop(side_effect=commits_and_pushes)
+    evolve_fn = vps_launcher.build_evolve_fn(
+        FakeLLM(), tools=object(), repo_dir=repo, branch="ouroboros",
+        drive_logs=tmp_path / "logs", run_loop=loop,
+    )
+
+    evolve_fn(_evolve_wake())
+
+    assert (repo / "evolved.py").exists()  # the evolution survived
+    assert _git(repo, "rev-parse", "HEAD") == _git(repo, "rev-parse", "origin/ouroboros")
+
+
+def test_evolve_fn_resets_the_stray_commit_even_when_the_loop_crashes(tmp_path):
+    """The cleanup is a finally, not a happy-path step: a loop that raises
+    mid-cycle (crash, transport error, a tool exploding) must not leave the
+    unpushed commit behind for the next wake to silently run. The exception
+    still propagates — the launcher decides what to do with it, but it does
+    so against a clean tree."""
+    import vps_launcher
+
+    repo = _workspace_clone(tmp_path)
+    pre_tip = _git(repo, "rev-parse", "HEAD")
+
+    def commit_then_die():
+        (repo / "half.py").write_text("# half-done\n", encoding="utf-8")
+        _git(repo, "add", "half.py")
+        _git(repo, "commit", "-m", "evolve: committed right before the crash")
+
+    loop = RecordingLoop(side_effect=commit_then_die, raises=RuntimeError("loop died"))
+    evolve_fn = vps_launcher.build_evolve_fn(
+        FakeLLM(), tools=object(), repo_dir=repo, branch="ouroboros",
+        drive_logs=tmp_path / "logs", run_loop=loop,
+    )
+
+    with pytest.raises(RuntimeError):
+        evolve_fn(_evolve_wake())
+
+    assert _git(repo, "rev-parse", "HEAD") == pre_tip
+
+
+def test_main_runs_an_evolve_wake_without_ever_submitting_a_draft(
+    vps_env, guardian, monkeypatch, tmp_path
+):
+    """End-to-end through main: an evolve wake fetches its session, runs the
+    agentic loop, and reports completion — with NO /draft request at any point
+    (Open Question 1, resolved: evolve produces no owner-facing text, and the
+    guardian's submit_draft guard rejects a type: evolve event anyway, so a
+    fallthrough to the draft path would fail the wake outright). The
+    completion carries the loop's real cost, not the draft path's."""
+    import vps_launcher
+
+    repo = _workspace_clone(tmp_path)
+    monkeypatch.setenv("OUROBOROS_CODE_DIR", str(repo))
+    guardian.script("/session", 200,
+                    {"version": 1, "status": "session", "event": _evolve_wake()})
+    llm = FakeLLM()
+    monkeypatch.setattr(vps_launcher, "LLMClient", lambda: llm)
+    loop = RecordingLoop(usage={"cost": 0.31})
+    monkeypatch.setattr(vps_launcher, "run_llm_loop", loop)
+
+    assert vps_launcher.main() == 0
+
+    assert [r["path"] for r in guardian.requests] == ["/session", "/completion"]
+    assert len(loop.calls) == 1  # the agentic loop ran
+    assert llm.calls == []       # the single-shot draft path did NOT
+    completion = guardian.requests[1]["body"]
+    assert completion["event_id"] == _evolve_wake()["event_id"]
+    assert completion["spend"]["total_usd"] == pytest.approx(0.31)
+
+
+def test_main_still_takes_the_draft_path_for_non_evolve_wakes(
+    vps_env, guardian, monkeypatch
+):
+    """Regression coverage for the branch point, per U5's execution note:
+    adding the evolve branch must leave channel_post/subscriber_message/
+    owner_message wakes on the original single-shot draft path — they still
+    submit a draft and never reach the agentic loop. The evolve branch is an
+    addition alongside the existing wakes, not a replacement for them."""
+    import vps_launcher
+
+    guardian.script("/session", 200, _vector("fetch response with a session"))
+    llm = FakeLLM(reply="Обычный комментарий.")
+    monkeypatch.setattr(vps_launcher, "LLMClient", lambda: llm)
+    loop = RecordingLoop()
+    monkeypatch.setattr(vps_launcher, "run_llm_loop", loop)
+
+    assert vps_launcher.main() == 0
+
+    assert [r["path"] for r in guardian.requests] == ["/session", "/draft", "/completion"]
+    assert loop.calls == []      # the evolve loop was never reached
+    assert len(llm.calls) == 1   # the draft path ran exactly as before
+
+
+def test_evolve_tools_commit_to_the_same_branch_the_wake_runs_on(
+    vps_env, guardian, monkeypatch, tmp_path
+):
+    """The git tools commit and push to ctx.branch_dev, which ToolRegistry
+    hardcodes to "ouroboros" — it does NOT read OUROBOROS_BRANCH, the variable
+    the entrypoint actually checks out. Left unaligned, a box tracking any
+    other branch would have repo_write_commit `git checkout ouroboros` MID-WAKE
+    (switching away from the checked-out tree) and push there, while the
+    unpushed-commit reset watched origin/<the-real-branch> and saw nothing to
+    clean. Both halves must read the same branch."""
+    import vps_launcher
+
+    repo = _workspace_clone(tmp_path, branch="release")
+    monkeypatch.setenv("OUROBOROS_CODE_DIR", str(repo))
+    monkeypatch.setenv("OUROBOROS_BRANCH", "release")
+    guardian.script("/session", 200,
+                    {"version": 1, "status": "session", "event": _evolve_wake()})
+    monkeypatch.setattr(vps_launcher, "LLMClient", lambda: FakeLLM())
+    loop = RecordingLoop()
+    monkeypatch.setattr(vps_launcher, "run_llm_loop", loop)
+
+    assert vps_launcher.main() == 0
+
+    (call,) = loop.calls
+    assert call["tools"]._ctx.branch_dev == "release"
+    assert call["tools"]._ctx.repo_dir == repo
+
+
+def test_evolve_fn_warns_when_it_cannot_tell_what_was_pushed(tmp_path, caplog):
+    """"Nothing is ahead of the remote" and "I could not ask git" are different
+    answers that both look falsy. A workspace with no remote-tracking ref (a
+    clone that lost its origin, a branch never pushed) cannot be checked for
+    unpushed commits, so the reset fails OPEN — it must not blind-reset a tree
+    it cannot reason about. But it must SAY so: silently skipping the R3
+    cleanup is how a stray commit reaches the next wake unnoticed."""
+    import logging
+    import subprocess
+
+    import vps_launcher
+
+    repo = tmp_path / "no-remote"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-b", "ouroboros", str(repo)],
+                   check=True, capture_output=True)
+    (repo / "seed.txt").write_text("seed\n", encoding="utf-8")
+    _git(repo, "add", "seed.txt")
+    _git(repo, "commit", "-m", "seed")
+
+    loop = RecordingLoop()
+    evolve_fn = vps_launcher.build_evolve_fn(
+        FakeLLM(), tools=object(), repo_dir=repo, branch="ouroboros",
+        drive_logs=tmp_path / "logs", run_loop=loop,
+    )
+
+    with caplog.at_level(logging.WARNING):
+        evolve_fn(_evolve_wake())
+
+    assert any("could not determine" in r.getMessage().lower()
+               for r in caplog.records if r.name == "vps_launcher")
+
+
 def test_spend_tracker_clamps_non_finite_and_negative_costs():
     """Guardian hardening counterpart (AMIRobot 2026-07-16 review #1): the
     guardian rejects a non-finite/negative spend.total_usd as MALFORMED — a

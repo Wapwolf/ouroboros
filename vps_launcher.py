@@ -17,13 +17,19 @@ import os
 import pathlib
 import sys
 
+import queue
+import subprocess
+
 from guardian_client import (
     DEFAULT_GUARDIAN_URL,
     GuardianIpcClient,
     GuardianTransportError,
 )
 from ouroboros.llm import LLMClient, add_usage
+from ouroboros.loop import run_llm_loop
 from ouroboros.memory import Memory
+from ouroboros.tools.evolve_tools import evolve_tool_names_for_env
+from ouroboros.tools.registry import ToolContext, ToolRegistry
 from pr_organ import PROrgan, TELEGRAM_TEXT_LIMIT
 from supervisor import state
 
@@ -101,6 +107,152 @@ def build_draft_fn(llm, *, persona="", model=None, spend=None):
     return draft_fn
 
 
+# What the evolve wake asks the agentic loop to do (U5). Parallel to
+# _EVENT_INSTRUCTIONS above, but for the self-evolution cycle rather than a
+# single-shot draft. The commit-only-if-tests-pass rule is stated here because
+# it is the FIRST gate (R3) — the push gate inside repo_write_commit is the
+# second, and the reset below is the backstop when the two disagree.
+_EVOLVE_INSTRUCTIONS = """\
+This is a self-evolution cycle on your own codebase. The repository is checked \
+out at the working directory and you are on the branch your runtime tracks.
+
+Work in this order:
+1. Read before you write. Use repo_list and repo_read to find the code that \
+actually implements the behaviour in question — do not guess at file contents.
+2. Make the smallest change that achieves the goal. Prefer apply_diff for a \
+targeted edit; use repo_write_commit when a whole file is genuinely being \
+rewritten.
+3. Run the test suite with run_shell (`python -m pytest tests/ -q`) BEFORE you \
+commit anything.
+4. Commit ONLY if those tests pass. If they fail, fix them or abandon the \
+change — never commit a red tree.
+
+Your change takes effect on your NEXT wake, not this one. Nothing you commit \
+here reaches the public channel: everything you say in public still goes \
+through your owner's approval gate exactly as before."""
+
+
+def _git(repo_dir, *args):
+    """Run a git command in the workspace clone, returning stripped stdout, or
+    None when git fails (not a repo, no remote-tracking ref yet, no git
+    binary). Note the two distinct falsy results: "" is a SUCCESSFUL command
+    with no output (what `reset` returns), None is a failure — so callers
+    testing for failure must check `is None`, not truthiness.
+
+    Never raises: the reset below is a cleanup backstop that runs in a
+    finally, and a backstop that explodes would mask the real error."""
+    try:
+        done = subprocess.run(
+            ["git", *args], cwd=str(repo_dir),
+            capture_output=True, text=True, timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0:
+        return None
+    return done.stdout.strip()
+
+
+def reset_unpushed_commits(repo_dir, branch, pre_tip):
+    """R3 case 3: drop a local commit that never reached the tracked branch's
+    remote, restoring the workspace to the tip the wake started from.
+
+    repo_write_commit commits LOCALLY AND UNCONDITIONALLY, then runs its own
+    independent pre-push pytest gate; when that gate fails (or the push itself
+    fails) the tool reports "Committed locally but NOT pushed" and the commit
+    stays. AMI's workspace is a PERSISTENT per-box clone reused across wakes,
+    not a fresh per-wake checkout, so that commit would survive into the next
+    wake and silently become the code AMI runs — code that never passed the
+    push gate. R3's guarantee is about the pushed branch, so the local tree has
+    to be put back explicitly; this is that step.
+
+    Only fires when the branch is genuinely ahead of its remote. A successful
+    push leaves HEAD == origin/<branch>, so the intended happy path is
+    untouched — undoing a pushed evolution would discard the whole point of
+    the wake."""
+    if not pre_tip:
+        return False
+    ahead = _git(repo_dir, "rev-list", f"origin/{branch}..HEAD")
+    # "" (nothing ahead) and None (git could not answer) are both falsy but mean
+    # opposite things. Fail OPEN on None — never blind-reset a tree we cannot
+    # reason about — but say so, because a silently skipped cleanup is exactly
+    # how a stray commit reaches the next wake unnoticed.
+    if ahead is None:
+        log.warning(
+            "vps_launcher: could not determine whether %s is ahead of "
+            "origin/%s; leaving the workspace as-is, so any unpushed evolve "
+            "commit will survive into the next wake", repo_dir, branch,
+        )
+        return False
+    if not ahead:
+        return False  # genuinely nothing unpushed
+    log.warning(
+        "vps_launcher: evolve wake left %d local commit(s) unpushed on %s; "
+        "resetting to the pre-evolve tip %s so they do not survive into the "
+        "next wake (R3)", len(ahead.splitlines()), branch, pre_tip[:12],
+    )
+    if _git(repo_dir, "reset", "--hard", pre_tip) is None:
+        log.error("vps_launcher: could not reset the workspace to %s", pre_tip[:12])
+        return False
+    return True
+
+
+def build_evolve_fn(llm, tools, *, repo_dir, branch, drive_logs, spend=None,
+                    run_loop=None):
+    """Wrap run_llm_loop as PROrgan's evolve_fn: event -> the completion's
+    spend report (U5). A builder so tests inject a fake loop and a fake LLM.
+
+    This is the whole of the evolve path's wiring: the U4 evolve tool set
+    (native seam by default, so the model is never offered both edit seams at
+    once — KTD-7), the wake's own budget_hint as the loop's spend cap (R4),
+    task_type 'evolution' for the loop's existing cost category, and the
+    case-3 reset above as a finally, so a crashed loop cannot leave a stray
+    commit behind either."""
+    run_loop = run_loop or run_llm_loop
+    spend = spend if spend is not None else SpendTracker()
+
+    def evolve_fn(event):
+        content = event.get("content") or {}
+        lines = [_EVOLVE_INSTRUCTIONS]
+        if content.get("text"):
+            lines.append(f"Your owner's instruction for this cycle:\n{content['text']}")
+        # budget_hint is a required field of the wake contract; it is what arms
+        # the loop's existing >50%-of-remaining hard stop (KTD-4). Left None
+        # only if a wake ever arrives without it — the loop then runs uncapped
+        # on spend, so say so rather than failing silently.
+        budget = (event.get("context") or {}).get("budget_hint") or {}
+        remaining = budget.get("remaining_usd")
+        if remaining is None:
+            log.warning(
+                "vps_launcher: evolve wake %r carries no budget_hint.remaining_usd; "
+                "the loop's spend cap is disarmed for this cycle",
+                event.get("event_id"),
+            )
+
+        pre_tip = _git(repo_dir, "rev-parse", "HEAD")
+        try:
+            _text, usage, _trace = run_loop(
+                messages=[{"role": "user", "content": "\n\n".join(lines)}],
+                tools=tools,
+                llm=llm,
+                drive_logs=drive_logs,
+                emit_progress=lambda msg: log.info("evolve: %s", msg),
+                incoming_messages=queue.Queue(),
+                task_type="evolution",
+                task_id=str(event.get("event_id") or ""),
+                budget_remaining_usd=remaining,
+                tool_names=set(evolve_tool_names_for_env()),
+            )
+            spend.add(usage)
+        finally:
+            # A crash mid-loop must not leave the unpushed commit for the next
+            # wake to run, so this is a finally, not a happy-path step.
+            reset_unpushed_commits(repo_dir, branch, pre_tip)
+        return spend.spend()
+
+    return evolve_fn
+
+
 def build_runtime_config(env):
     """Resolve the VPS runtime config from an env mapping. Pure and testable —
     imports no Colab, no side effects."""
@@ -135,9 +287,43 @@ def main(argv=None):
     # tracker turns drafting usage into the completion's cost self-report (KTD-6).
     memory = Memory(cfg["home"])
     spend = SpendTracker()
+
+    # The evolve seam (U5). The code dir is the fork clone the entrypoint
+    # checked out and cd'd into — the tree an evolve wake edits, which is
+    # deliberately NOT OUROBOROS_HOME (memory lives outside the checkout so a
+    # wake-time git op cannot clobber it).
+    code_dir = pathlib.Path(os.environ.get("OUROBOROS_CODE_DIR", os.getcwd()))
+    branch = os.environ.get("OUROBOROS_BRANCH", "ouroboros")
+
+    # Built lazily, on an evolve wake only: a ToolRegistry imports every tool
+    # module (browser, vision, search, ...), and a draft wake — or the far more
+    # common stray start that finds no pending session — must not pay that cost
+    # for a path it never takes.
+    def evolve_fn(event):
+        tools = ToolRegistry(repo_dir=code_dir, drive_root=cfg["home"])
+        # ToolRegistry builds its own context with branch_dev hardcoded to
+        # "ouroboros" — it does not read OUROBOROS_BRANCH. The git tools commit
+        # and push to ctx.branch_dev, so on a box tracking any other branch
+        # repo_write_commit would `git checkout ouroboros` MID-WAKE, switching
+        # away from the tree the entrypoint checked out and pushing there, while
+        # reset_unpushed_commits watched origin/<the real branch> and saw
+        # nothing to clean. Point both halves at the same branch.
+        tools.set_context(ToolContext(
+            repo_dir=code_dir, drive_root=cfg["home"], branch_dev=branch,
+        ))
+        return build_evolve_fn(
+            LLMClient(),
+            tools=tools,
+            repo_dir=code_dir,
+            branch=branch,
+            drive_logs=cfg["home"] / "logs",
+            spend=spend,
+        )(event)
+
     organ = PROrgan(
         guardian,
         draft_fn=build_draft_fn(LLMClient(), persona=memory.load_identity(), spend=spend),
+        evolve_fn=evolve_fn,
         remember_fn=memory.append_journal,
         spend_fn=spend.spend,
     )
