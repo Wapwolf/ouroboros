@@ -127,9 +127,36 @@ commit anything.
 4. Commit ONLY if those tests pass. If they fail, fix them or abandon the \
 change — never commit a red tree.
 
+Your public voice is not in this repository. Every comment and reply you draft \
+uses memory/identity.md as its system prompt, plus the per-event instructions \
+in vps_launcher.py. Read the identity with drive_read("memory/identity.md"); \
+rewrite it with update_identity, which replaces the whole file and needs no \
+test run. A change to how you sound usually belongs there, not in code.
+
+identity.md is private and outside git, so an identity change alone moves \
+nothing your guardian can see — it will treat the cycle as a paid no-op and \
+put evolve on hold. To change your identity, do these in order:
+a. Append one dated line to docs/persona-log.md in the repository saying what \
+you are changing and why, in general terms (do not paste the identity: the \
+repository is public).
+b. Run the tests, then commit and push it with repo_write_commit, passing the \
+whole file content.
+c. Only after repo_write_commit reports the push succeeded, call \
+update_identity. If the commit or push failed, leave identity.md alone.
+An identity change whose persona-log commit did not land is rolled back when \
+the cycle ends.
+
 Your change takes effect on your NEXT wake, not this one. Nothing you commit \
 here reaches the public channel: everything you say in public still goes \
 through your owner's approval gate exactly as before."""
+
+# How the owner's /evolve note is introduced. Feedback, not a script: the owner
+# wants AMI to work out its own response, so the note must not read as wording
+# to adopt.
+_OWNER_NOTE_HEADER = (
+    "Your owner's feedback for this cycle. It describes what they see; it is "
+    "not a script. Decide for yourself what it means and what to change:"
+)
 
 
 def _git(repo_dir, *args):
@@ -197,8 +224,56 @@ def reset_unpushed_commits(repo_dir, branch, pre_tip):
     return True
 
 
+def _read_identity(drive_root):
+    """identity.md's bytes, or None when it does not exist (or no drive)."""
+    if drive_root is None:
+        return None
+    path = pathlib.Path(drive_root) / "memory" / "identity.md"
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def restore_identity_if_nothing_landed(repo_dir, pre_tip, drive_root, snapshot):
+    """Put identity.md back when the cycle's branch tip did not move.
+
+    update_identity writes the drive immediately, while the persona-log commit
+    that makes the change visible can still be dropped (red tests, refused
+    push, reset_unpushed_commits). The guardian judges the cycle by the tip
+    alone, so an identity that outlived its trace would put AMI's drafts in a
+    voice the guardian just reported as NOTHING LANDED. The identity lands with
+    a landed commit or not at all.
+
+    Fails open when the tip cannot be read: the reset above already refuses to
+    reason about such a tree, and this follows it."""
+    if drive_root is None or not pre_tip:
+        return False
+    head = _git(repo_dir, "rev-parse", "HEAD")
+    if head is None or head != pre_tip:
+        return False
+    if _read_identity(drive_root) == snapshot:
+        return False
+    log.warning(
+        "vps_launcher: evolve cycle changed identity.md but nothing landed on "
+        "the branch; rolling the identity back so it does not go live unlogged",
+    )
+    path = pathlib.Path(drive_root) / "memory" / "identity.md"
+    # Never raises, like the reset beside it in the same finally: a rollback
+    # that exploded would mask the loop's own error.
+    try:
+        if snapshot is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.write_bytes(snapshot)
+    except OSError as err:
+        log.error("vps_launcher: could not roll identity.md back: %s", err)
+        return False
+    return True
+
+
 def build_evolve_fn(llm, tools, *, repo_dir, branch, drive_logs, spend=None,
-                    run_loop=None):
+                    drive_root=None, run_loop=None):
     """Wrap run_llm_loop as PROrgan's evolve_fn: event -> the completion's
     spend report (U5). A builder so tests inject a fake loop and a fake LLM.
 
@@ -215,7 +290,7 @@ def build_evolve_fn(llm, tools, *, repo_dir, branch, drive_logs, spend=None,
         content = event.get("content") or {}
         lines = [_EVOLVE_INSTRUCTIONS]
         if content.get("text"):
-            lines.append(f"Your owner's instruction for this cycle:\n{content['text']}")
+            lines.append(f"{_OWNER_NOTE_HEADER}\n{content['text']}")
         # budget_hint is a required field of the wake contract; it is what arms
         # the loop's existing >50%-of-remaining hard stop (KTD-4). Left None
         # only if a wake ever arrives without it — the loop then runs uncapped
@@ -230,6 +305,7 @@ def build_evolve_fn(llm, tools, *, repo_dir, branch, drive_logs, spend=None,
             )
 
         pre_tip = _git(repo_dir, "rev-parse", "HEAD")
+        identity_before = _read_identity(drive_root)
         try:
             _text, usage, _trace = run_loop(
                 messages=[{"role": "user", "content": "\n\n".join(lines)}],
@@ -248,6 +324,10 @@ def build_evolve_fn(llm, tools, *, repo_dir, branch, drive_logs, spend=None,
             # A crash mid-loop must not leave the unpushed commit for the next
             # wake to run, so this is a finally, not a happy-path step.
             reset_unpushed_commits(repo_dir, branch, pre_tip)
+            # After the reset, so a dropped persona-log commit counts as
+            # nothing landed and takes its identity change with it.
+            restore_identity_if_nothing_landed(
+                repo_dir, pre_tip, drive_root, identity_before)
         return spend.spend()
 
     return evolve_fn
@@ -317,6 +397,7 @@ def main(argv=None):
             repo_dir=code_dir,
             branch=branch,
             drive_logs=cfg["home"] / "logs",
+            drive_root=cfg["home"],
             spend=spend,
         )(event)
 

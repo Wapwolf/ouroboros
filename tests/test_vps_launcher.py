@@ -344,6 +344,71 @@ def test_evolve_fn_runs_the_loop_with_the_evolve_tool_set_and_budget(tmp_path):
     assert "claude_code_edit" not in names  # native seam excludes the CLI
 
 
+def test_evolve_fn_frames_the_owner_note_as_feedback_and_points_at_the_voice(tmp_path):
+    """The owner's /evolve note is the cycle's direction, but it is feedback to
+    weigh, not a script: the owner asked AMI to find its own character, so the
+    prompt must not present the note as wording to copy. And because AMI's
+    public voice lives OUTSIDE the repo (memory/identity.md is the drafting
+    system prompt), the prompt has to say where it is — otherwise a
+    personality note sends the loop hunting through code that cannot change
+    how it sounds."""
+    import vps_launcher
+
+    repo = _workspace_clone(tmp_path)
+    loop = RecordingLoop()
+    evolve_fn = vps_launcher.build_evolve_fn(
+        FakeLLM(), tools=object(), repo_dir=repo, branch="ouroboros",
+        drive_logs=tmp_path / "logs", run_loop=loop,
+    )
+    wake = _evolve_wake()
+    wake["content"]["text"] = "Your comments read as flattering."
+
+    evolve_fn(wake)
+
+    (call,) = loop.calls
+    prompt = call["messages"][0]["content"]
+    assert "Your comments read as flattering." in prompt
+    assert "feedback" in prompt.lower()
+    assert "not a script" in prompt
+    assert "memory/identity.md" in prompt
+    assert "update_identity" in prompt
+
+
+def test_evolve_prompt_requires_a_persona_log_commit_for_identity_changes(tmp_path):
+    """identity.md lives outside git, so a cycle that only rewrites it moves
+    no branch tip — and the guardian, which judges a cycle by that tip alone,
+    holds evolve as a paid no-op. A one-line commit to a public persona log is
+    the trace that lets it see the cycle land, while the identity itself stays
+    private (upstream Ouroboros keeps identity.md out of git too)."""
+    import vps_launcher
+
+    repo = _workspace_clone(tmp_path)
+    loop = RecordingLoop()
+    evolve_fn = vps_launcher.build_evolve_fn(
+        FakeLLM(), tools=object(), repo_dir=repo, branch="ouroboros",
+        drive_logs=tmp_path / "logs", run_loop=loop,
+    )
+
+    evolve_fn(_evolve_wake())
+
+    (call,) = loop.calls
+    assert "docs/persona-log.md" in call["messages"][0]["content"]
+
+
+def test_evolve_prompt_orders_the_log_commit_before_the_identity_rewrite():
+    """Commit the persona-log line first, with the tool that actually commits
+    and pushes, and only then rewrite the identity, so a failed commit leaves
+    the voice untouched. The launcher rolls back an unlogged identity anyway;
+    the prompt says so, so AMI does not burn a cycle learning it."""
+    import vps_launcher
+
+    prompt = vps_launcher._EVOLVE_INSTRUCTIONS
+    log_step = prompt.index("docs/persona-log.md")
+    assert "repo_write_commit" in prompt[log_step:]
+    assert log_step < prompt.rindex("update_identity")
+    assert "rolled back" in prompt
+
+
 def test_evolve_fn_reports_the_loops_real_accumulated_cost(tmp_path):
     """R6: the completion's spend is the loop's real accumulated cost, run
     through SpendTracker so the guardian's finite/non-negative guard is
@@ -448,6 +513,150 @@ def test_evolve_fn_resets_the_stray_commit_even_when_the_loop_crashes(tmp_path):
         evolve_fn(_evolve_wake())
 
     assert _git(repo, "rev-parse", "HEAD") == pre_tip
+
+
+def _drive_with_identity(tmp_path, text):
+    drive = tmp_path / "drive"
+    (drive / "memory").mkdir(parents=True)
+    if text is not None:
+        (drive / "memory" / "identity.md").write_text(text, encoding="utf-8")
+    return drive
+
+
+def test_evolve_fn_rolls_back_an_identity_change_when_its_log_commit_was_reset(tmp_path):
+    """update_identity writes the drive at once, but the persona-log commit
+    that makes the change visible can still be dropped (tests red, push
+    refused). The R3 reset puts git back; if the identity stayed, AMI would
+    draft in a voice the guardian just reported as NOTHING LANDED. The
+    identity has to land with its trace or not at all."""
+    import vps_launcher
+
+    repo = _workspace_clone(tmp_path)
+    drive = _drive_with_identity(tmp_path, "old voice\n")
+    identity = drive / "memory" / "identity.md"
+
+    def rewrites_identity_then_commit_is_dropped():
+        identity.write_text("new voice\n", encoding="utf-8")
+        (repo / "persona-log.md").write_text("- changed voice\n", encoding="utf-8")
+        _git(repo, "add", "persona-log.md")
+        _git(repo, "commit", "-m", "persona-log: a line that never got pushed")
+
+    loop = RecordingLoop(side_effect=rewrites_identity_then_commit_is_dropped)
+    evolve_fn = vps_launcher.build_evolve_fn(
+        FakeLLM(), tools=object(), repo_dir=repo, branch="ouroboros",
+        drive_logs=tmp_path / "logs", drive_root=drive, run_loop=loop,
+    )
+
+    evolve_fn(_evolve_wake())
+
+    assert identity.read_text(encoding="utf-8") == "old voice\n"
+
+
+def test_evolve_fn_removes_an_identity_created_by_a_cycle_that_landed_nothing(tmp_path):
+    """Same rule with no identity before the cycle: nothing landed, so the
+    file the cycle created must not outlive it."""
+    import vps_launcher
+
+    repo = _workspace_clone(tmp_path)
+    drive = _drive_with_identity(tmp_path, None)
+    identity = drive / "memory" / "identity.md"
+
+    loop = RecordingLoop(
+        side_effect=lambda: identity.write_text("new\n", encoding="utf-8"))
+    evolve_fn = vps_launcher.build_evolve_fn(
+        FakeLLM(), tools=object(), repo_dir=repo, branch="ouroboros",
+        drive_logs=tmp_path / "logs", drive_root=drive, run_loop=loop,
+    )
+
+    evolve_fn(_evolve_wake())
+
+    assert not identity.exists()
+
+
+def test_a_failed_identity_rollback_does_not_mask_the_loops_own_error(
+    tmp_path, monkeypatch
+):
+    """The rollback runs in the same finally as the R3 reset, and the same rule
+    holds: a backstop that raises would replace the loop's real error."""
+    import pathlib
+
+    import vps_launcher
+
+    repo = _workspace_clone(tmp_path)
+    drive = _drive_with_identity(tmp_path, "old voice\n")
+    identity = drive / "memory" / "identity.md"
+
+    def rewrite_then_die():
+        identity.write_text("new voice\n", encoding="utf-8")
+
+    def refuse(self, data):
+        raise PermissionError("drive is read-only")
+
+    monkeypatch.setattr(pathlib.Path, "write_bytes", refuse)
+    loop = RecordingLoop(side_effect=rewrite_then_die,
+                         raises=RuntimeError("loop died"))
+    evolve_fn = vps_launcher.build_evolve_fn(
+        FakeLLM(), tools=object(), repo_dir=repo, branch="ouroboros",
+        drive_logs=tmp_path / "logs", drive_root=drive, run_loop=loop,
+    )
+
+    with pytest.raises(RuntimeError, match="loop died"):
+        evolve_fn(_evolve_wake())
+
+
+def test_evolve_fn_keeps_an_identity_change_whose_log_commit_landed(tmp_path):
+    """The rollback must not overreach: once the persona-log commit reached the
+    remote, the guardian sees the cycle land, and the new identity is exactly
+    what the owner asked for."""
+    import vps_launcher
+
+    repo = _workspace_clone(tmp_path)
+    drive = _drive_with_identity(tmp_path, "old voice\n")
+    identity = drive / "memory" / "identity.md"
+
+    def rewrites_identity_and_pushes_the_log():
+        identity.write_text("new voice\n", encoding="utf-8")
+        (repo / "persona-log.md").write_text("- changed voice\n", encoding="utf-8")
+        _git(repo, "add", "persona-log.md")
+        _git(repo, "commit", "-m", "persona-log: changed voice")
+        _git(repo, "push", "origin", "ouroboros")
+
+    loop = RecordingLoop(side_effect=rewrites_identity_and_pushes_the_log)
+    evolve_fn = vps_launcher.build_evolve_fn(
+        FakeLLM(), tools=object(), repo_dir=repo, branch="ouroboros",
+        drive_logs=tmp_path / "logs", drive_root=drive, run_loop=loop,
+    )
+
+    evolve_fn(_evolve_wake())
+
+    assert identity.read_text(encoding="utf-8") == "new voice\n"
+
+
+def test_main_wires_the_home_into_the_identity_rollback(
+    vps_env, guardian, monkeypatch, tmp_path
+):
+    """The rollback only protects production if main hands build_evolve_fn the
+    same drive root update_identity writes to (OUROBOROS_HOME)."""
+    import vps_launcher
+
+    repo = _workspace_clone(tmp_path)
+    monkeypatch.setenv("OUROBOROS_CODE_DIR", str(repo))
+    guardian.script("/session", 200,
+                    {"version": 1, "status": "session", "event": _evolve_wake()})
+    monkeypatch.setattr(vps_launcher, "LLMClient", lambda: FakeLLM())
+    identity = vps_env / "memory" / "identity.md"
+
+    def rewrites_identity_only():
+        identity.parent.mkdir(parents=True, exist_ok=True)
+        identity.write_text("unlogged voice\n", encoding="utf-8")
+
+    monkeypatch.setattr(vps_launcher, "run_llm_loop",
+                        RecordingLoop(side_effect=rewrites_identity_only))
+
+    assert vps_launcher.main() == 0
+
+    assert not identity.exists() or (
+        identity.read_text(encoding="utf-8") != "unlogged voice\n")
 
 
 def test_main_runs_an_evolve_wake_without_ever_submitting_a_draft(
