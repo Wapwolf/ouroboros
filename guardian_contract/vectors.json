@@ -78,7 +78,7 @@
         "event_id": "evolve-42:msg-9100",
         "type": "evolve",
         "session_type": "evolve",
-        "content": { "text": "/evolve improve your comment persona", "media": [] },
+        "content": { "text": "improve your comment persona", "media": [] },
         "context": {
           "toggles": { "web_search": true, "backfill": false },
           "budget_hint": { "remaining_usd": 15.00, "exhausted": false },

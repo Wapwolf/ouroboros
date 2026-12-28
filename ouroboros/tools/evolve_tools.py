@@ -7,6 +7,11 @@ from typing import FrozenSet, Optional
 
 _DEFAULT_SEAM = "native"
 
+# The public voice is memory/identity.md, which lives in the drive, not the
+# repo — so a cycle aimed at personality needs these to reach it at all. Not
+# code-edit tools, so both seams get them without breaking KTD-7.
+_IDENTITY_TOOL_NAMES: FrozenSet[str] = frozenset({"drive_read", "update_identity"})
+
 NATIVE_EDIT_TOOL_NAMES: FrozenSet[str] = frozenset({
     "repo_read",
     "repo_list",
@@ -15,7 +20,7 @@ NATIVE_EDIT_TOOL_NAMES: FrozenSet[str] = frozenset({
     "repo_write_commit",
     "apply_diff",
     "run_shell",
-})
+}) | _IDENTITY_TOOL_NAMES
 
 CLI_EDIT_TOOL_NAMES: FrozenSet[str] = frozenset(
     (NATIVE_EDIT_TOOL_NAMES - {"repo_write_commit", "apply_diff"}) | {"claude_code_edit"}

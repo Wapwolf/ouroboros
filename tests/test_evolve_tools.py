@@ -33,6 +33,19 @@ def test_native_seam_includes_read_inspect_and_shell_tools():
         assert expected in names, f"{expected} missing from native evolve tool set"
 
 
+@pytest.mark.parametrize("seam", ["native", "cli"])
+def test_both_seams_can_read_and_rewrite_the_identity(seam):
+    """AMI's public voice is memory/identity.md — the drafting system prompt —
+    which lives in the drive, outside the repo the edit tools reach. Without
+    drive_read and update_identity an evolve cycle aimed at personality could
+    only touch code, never the voice itself. Both are seam-independent: they
+    are not code-edit tools, so KTD-7's no-dual-seam rule is untouched."""
+    names = evolve_tool_names(seam)
+
+    assert "drive_read" in names
+    assert "update_identity" in names
+
+
 def test_cli_seam_is_exact_inverse_of_native():
     native = evolve_tool_names("native")
     cli = evolve_tool_names("cli")
