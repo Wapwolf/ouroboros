@@ -17,7 +17,6 @@ import os
 import pathlib
 import sys
 
-import datetime
 import queue
 import subprocess
 
@@ -31,6 +30,7 @@ from ouroboros.loop import run_llm_loop
 from ouroboros.memory import Memory
 from ouroboros.tools.evolve_tools import evolve_tool_names_for_env
 from ouroboros.tools.registry import ToolContext, ToolRegistry
+from ouroboros.utils import utc_now_iso
 from pr_organ import PROrgan, TELEGRAM_TEXT_LIMIT
 from supervisor import state
 
@@ -301,7 +301,7 @@ def build_evolve_fn(llm, tools, *, repo_dir, branch, drive_logs, spend=None,
     run_loop = run_loop or run_llm_loop
     # The model has no clock: asked for a dated persona-log line it once wrote
     # 2025-07-10 on 2026-12-31. The date comes from the box, not the model.
-    today = today or (lambda: datetime.datetime.now(datetime.timezone.utc).date().isoformat())
+    today = today or (lambda: utc_now_iso()[:10])
     spend = spend if spend is not None else SpendTracker()
 
     def evolve_fn(event):

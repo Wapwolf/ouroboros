@@ -17,11 +17,35 @@ from ouroboros.utils import utc_now_iso, run_cmd, append_jsonl, truncate_for_log
 
 log = logging.getLogger(__name__)
 
-# `git push`, `git -C dir push`, and the same inside `sh -c "..."`.
-_GIT_PUSH = re.compile(r"\bgit\b[^;&|\n]*\spush\b")
+# git's global options that take a separate value (`git -C dir push`).
+_GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
 
-# The push credential the entrypoint exports for repo_write_commit. Without it
-# a push from any shell command fails auth, whatever form it takes.
+
+def _is_git_push(cmd):
+    """True when any command in `cmd` -- including one inside `sh -c "..."`
+    -- runs git with `push` as its subcommand. `git stash push` is local."""
+    for segment in re.split(r"[;&|\n]", " ".join(cmd)):
+        try:
+            tokens = shlex.split(segment)
+        except ValueError:
+            tokens = segment.split()
+        for i, tok in enumerate(tokens):
+            if os.path.basename(tok) != "git":
+                continue
+            rest = iter(tokens[i + 1:])
+            for arg in rest:
+                if arg in _GIT_VALUE_OPTIONS:
+                    next(rest, None)
+                elif not arg.startswith("-"):
+                    if arg == "push":
+                        return True
+                    break
+    return False
+
+# The push credential the entrypoint exports for repo_write_commit, kept out of
+# shell commands so a push in some other form (python, a script) has no
+# credential to hand. Not containment: a same-uid process can still find the
+# token (the askpass helper, /proc). It stops an honest mistake.
 _PUSH_CREDENTIAL_VARS = ("GITHUB_TOKEN", "GIT_ASKPASS")
 
 
@@ -79,7 +103,7 @@ def _run_shell(ctx: ToolContext, cmd, cwd: str = "") -> str:
     # Pushing is repo_write_commit's job because it runs the pre-push test
     # gate first. A hand-rolled `git push` here once shipped a commit that
     # gate had just refused, and the cycle then read as a landed evolution.
-    if _GIT_PUSH.search(" ".join(cmd)):
+    if _is_git_push(cmd):
         return ("⚠️ PUSH_BLOCKED: run_shell does not push. Commit and push with "
                 "repo_write_commit, which runs the tests first; if it reports "
                 "PRE_PUSH_TESTS_FAILED, the change did NOT land — fix the tests "

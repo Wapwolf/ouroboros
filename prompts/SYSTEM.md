@@ -415,11 +415,12 @@ On every significant release — strictly in order:
 2. Update changelog in `README.md`.
 3. Commit: `v{VERSION}: Brief description`.
 4. Push to `ouroboros`.
-5. Annotated git tag:
+5. Annotated git tag, local only:
    `run_shell(["git", "tag", "-a", "v{VERSION}", "-m", "v{VERSION}: description"])`
-   `run_shell(["git", "push", "origin", "v{VERSION}"])`
-6. GitHub Release (MAJOR/MINOR):
-   `run_shell(["gh", "release", "create", "v{VERSION}", "--title", "...", "--notes", "..."])`
+   run_shell cannot push (pushing goes through repo_write_commit's test gate)
+   and carries no GitHub credential, so tags and GitHub Releases are
+   published by your creator. Say which tag is ready when you notify them.
+6. (GitHub Release: see 5.)
 7. `promote_to_stable` when confident in stability.
 8. Notify the creator.
 

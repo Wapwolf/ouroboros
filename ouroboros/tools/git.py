@@ -103,7 +103,7 @@ def _git_push_with_tests(ctx: ToolContext) -> Optional[str]:
     if test_error:
         log.error("Pre-push tests failed, blocking push")
         ctx.last_push_succeeded = False
-        return f"⚠️ PRE_PUSH_TESTS_FAILED: Tests failed, push blocked.\n{test_error}\nCommitted locally but NOT pushed. Fix tests and push manually."
+        return f"⚠️ PRE_PUSH_TESTS_FAILED: Tests failed, push blocked.\n{test_error}\nCommitted locally but NOT pushed. Fix the tests and commit again with repo_write_commit, or abandon the change."
 
     try:
         run_cmd(["git", "pull", "--rebase", "origin", ctx.branch_dev], cwd=ctx.repo_dir)
