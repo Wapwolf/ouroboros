@@ -788,3 +788,22 @@ def test_spend_tracker_clamps_non_finite_and_negative_costs():
         spend = tracker.spend()
         assert spend["total_usd"] == 0.0
         assert spend["sources"]["openrouter"] == 0.0
+
+
+def test_evolve_prompt_carries_the_real_date(tmp_path):
+    """The model has no clock. Asked for "one dated line", AMI dated its first
+    persona-log entry 2025-07-10 and its identity "July 2026" on 2026-12-31.
+    The public log is only worth reading if its dates are true."""
+    import vps_launcher
+
+    repo = _workspace_clone(tmp_path)
+    loop = RecordingLoop()
+    evolve_fn = vps_launcher.build_evolve_fn(
+        FakeLLM(), tools=object(), repo_dir=repo, branch="ouroboros",
+        drive_logs=tmp_path / "logs", run_loop=loop, today=lambda: "2026-12-31",
+    )
+
+    evolve_fn(_evolve_wake())
+
+    (call,) = loop.calls
+    assert "Today is 2026-12-31" in call["messages"][0]["content"]

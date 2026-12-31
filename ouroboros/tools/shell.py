@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import pathlib
+import re
 import shlex
 import shutil
 import subprocess
@@ -15,6 +16,19 @@ from ouroboros.tools.registry import ToolContext, ToolEntry
 from ouroboros.utils import utc_now_iso, run_cmd, append_jsonl, truncate_for_log
 
 log = logging.getLogger(__name__)
+
+# `git push`, `git -C dir push`, and the same inside `sh -c "..."`.
+_GIT_PUSH = re.compile(r"\bgit\b[^;&|\n]*\spush\b")
+
+# The push credential the entrypoint exports for repo_write_commit. Without it
+# a push from any shell command fails auth, whatever form it takes.
+_PUSH_CREDENTIAL_VARS = ("GITHUB_TOKEN", "GIT_ASKPASS")
+
+
+def _shell_env():
+    env = {k: v for k, v in os.environ.items() if k not in _PUSH_CREDENTIAL_VARS}
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    return env
 
 
 def _run_shell(ctx: ToolContext, cmd, cwd: str = "") -> str:
@@ -62,6 +76,15 @@ def _run_shell(ctx: ToolContext, cmd, cwd: str = "") -> str:
         return "⚠️ SHELL_ARG_ERROR: cmd must be a list of strings."
     cmd = [str(x) for x in cmd]
 
+    # Pushing is repo_write_commit's job because it runs the pre-push test
+    # gate first. A hand-rolled `git push` here once shipped a commit that
+    # gate had just refused, and the cycle then read as a landed evolution.
+    if _GIT_PUSH.search(" ".join(cmd)):
+        return ("⚠️ PUSH_BLOCKED: run_shell does not push. Commit and push with "
+                "repo_write_commit, which runs the tests first; if it reports "
+                "PRE_PUSH_TESTS_FAILED, the change did NOT land — fix the tests "
+                "or abandon the change.")
+
     work_dir = ctx.repo_dir
     if cwd and cwd.strip() not in ("", ".", "./"):
         candidate = (ctx.repo_dir / cwd).resolve()
@@ -71,7 +94,7 @@ def _run_shell(ctx: ToolContext, cmd, cwd: str = "") -> str:
     try:
         res = subprocess.run(
             cmd, cwd=str(work_dir),
-            capture_output=True, text=True, timeout=120,
+            capture_output=True, text=True, timeout=120, env=_shell_env(),
         )
         out = res.stdout + ("\n--- STDERR ---\n" + res.stderr if res.stderr else "")
         if len(out) > 50000:

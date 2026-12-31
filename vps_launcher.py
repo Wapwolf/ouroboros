@@ -17,6 +17,7 @@ import os
 import pathlib
 import sys
 
+import datetime
 import queue
 import subprocess
 
@@ -287,7 +288,7 @@ def restore_identity_if_nothing_landed(repo_dir, pre_tip, drive_root, snapshot):
 
 
 def build_evolve_fn(llm, tools, *, repo_dir, branch, drive_logs, spend=None,
-                    drive_root=None, run_loop=None):
+                    drive_root=None, run_loop=None, today=None):
     """Wrap run_llm_loop as PROrgan's evolve_fn: event -> the completion's
     spend report (U5). A builder so tests inject a fake loop and a fake LLM.
 
@@ -298,11 +299,15 @@ def build_evolve_fn(llm, tools, *, repo_dir, branch, drive_logs, spend=None,
     case-3 reset above as a finally, so a crashed loop cannot leave a stray
     commit behind either."""
     run_loop = run_loop or run_llm_loop
+    # The model has no clock: asked for a dated persona-log line it once wrote
+    # 2025-07-10 on 2026-12-31. The date comes from the box, not the model.
+    today = today or (lambda: datetime.datetime.now(datetime.timezone.utc).date().isoformat())
     spend = spend if spend is not None else SpendTracker()
 
     def evolve_fn(event):
         content = event.get("content") or {}
-        lines = [_EVOLVE_INSTRUCTIONS]
+        lines = [f"Today is {today()} (UTC). Use this date for anything you date.",
+                 _EVOLVE_INSTRUCTIONS]
         if content.get("text"):
             lines.append(f"{_OWNER_NOTE_HEADER}\n{content['text']}")
         # budget_hint is a required field of the wake contract; it is what arms
