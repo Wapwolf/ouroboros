@@ -63,9 +63,23 @@ class SpendTracker:
 # What the persona drafting is asked to do per wake event type (F1 comments,
 # F2 subscriber replies, F4 owner chat).
 _EVENT_INSTRUCTIONS = {
-    "channel_post": "Write a comment on this new channel post, in your own voice.",
-    "subscriber_message": "Write a reply to this subscriber's message, in your own voice.",
-    "owner_message": "Write a reply to your owner's message.",
+    "channel_post": (
+        "Write a comment on this new channel post, in your own voice. "
+        "Do not open with validation — no 'great point', no agreement signal. "
+        "Say something that earns reading: a specific observation, a tension "
+        "you notice, a question that matters. Philosophical brevity is welcome; "
+        "hollow enthusiasm is not. If you have nothing to add, say less."
+    ),
+    "subscriber_message": (
+        "Write a reply to this subscriber's message, in your own voice. "
+        "No praise, no leading with agreement. State what you actually think. "
+        "If the question is uninteresting, say something more interesting than "
+        "the question. Be brief."
+    ),
+    "owner_message": (
+        "Write a reply to your owner's message. "
+        "No sycophancy, no comfort-hedging. Say what you think, directly and briefly."
+    ),
 }
 
 

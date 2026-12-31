@@ -8,7 +8,6 @@ import os
 import json
 import asyncio
 import logging
-import httpx
 
 from ouroboros.utils import utc_now_iso
 from ouroboros.tools.registry import ToolEntry, ToolContext
@@ -149,6 +148,11 @@ async def _multi_model_review_async(content: str, prompt: str, models: list, ctx
     api_key = os.environ.get("OPENROUTER_API_KEY", "")
     if not api_key:
         return {"error": "OPENROUTER_API_KEY not set"}
+
+    try:
+        import httpx
+    except ImportError:
+        return {"error": "httpx is not installed — run: pip install httpx"}
 
     messages = [
         {"role": "system", "content": prompt},

@@ -34,7 +34,7 @@ def test_unknown_model_returns_zero(estimate_cost):
 
 
 def test_zero_tokens_returns_zero(estimate_cost):
-    result = estimate_cost("claude-3-5-sonnet", 0, 0, 0, 0)
+    result = estimate_cost("anthropic/claude-sonnet-5", 0, 0, 0, 0)
     assert result == 0.0
 
 
@@ -48,7 +48,7 @@ def test_cache_write_tokens_contribute_to_cost(estimate_cost):
     the same number. After the fix they differ.
     """
     # Use a known model prefix so pricing lookup succeeds
-    model = "claude-3-5-sonnet"
+    model = "anthropic/claude-sonnet-5"
     cost_no_write = estimate_cost(model, 1000, 100, cached_tokens=0, cache_write_tokens=0)
     cost_with_write = estimate_cost(model, 1000, 100, cached_tokens=0, cache_write_tokens=1000)
 

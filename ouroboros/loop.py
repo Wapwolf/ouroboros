@@ -117,6 +117,7 @@ def _estimate_cost(model: str, prompt_tokens: int, completion_tokens: int,
         regular_input * input_price / 1_000_000
         + cached_tokens * cached_price / 1_000_000
         + completion_tokens * output_price / 1_000_000
+        + cache_write_tokens * input_price * 1.25 / 1_000_000
     )
     return round(cost, 6)
 
