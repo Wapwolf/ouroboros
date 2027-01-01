@@ -180,6 +180,7 @@ def test_clip_text():
     assert len(result) < len(long_text), "Long text should be clipped"
     assert len(result) > 0, "Result should not be empty"
     assert "...(truncated)..." in result, "Truncation marker should be present"
+    assert len(result) <= 500, "clip_text must respect max_chars bound"
 
     # Test 2: Short text passes through unchanged
     short_text = "hello world"
