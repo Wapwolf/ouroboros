@@ -827,3 +827,21 @@ def test_evolve_prompt_invites_the_persona_to_grow_not_only_to_be_corrected(tmp_
     prompt = loop.calls[0]["messages"][0]["content"]
     assert "yours to develop" in prompt
     assert "more complex" in prompt
+
+
+def test_evolve_prompt_ships_edits_with_repo_commit_push(tmp_path):
+    """The prompt named only repo_write_commit (whole-file rewrite) as the way
+    to commit, so a cycle that edited a large file had no safe way to ship."""
+    import vps_launcher
+
+    repo = _workspace_clone(tmp_path)
+    loop = RecordingLoop()
+    evolve_fn = vps_launcher.build_evolve_fn(
+        FakeLLM(), tools=object(), repo_dir=repo, branch="ouroboros",
+        drive_logs=tmp_path / "logs", run_loop=loop,
+    )
+
+    evolve_fn(_evolve_wake())
+
+    prompt = loop.calls[0]["messages"][0]["content"]
+    assert "repo_commit_push" in prompt

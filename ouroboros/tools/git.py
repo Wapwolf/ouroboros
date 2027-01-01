@@ -179,12 +179,21 @@ def _repo_commit_push(ctx: ToolContext, commit_message: str, paths: Optional[Lis
             status = run_cmd(["git", "status", "--porcelain"], cwd=ctx.repo_dir)
         except Exception as e:
             return f"⚠️ GIT_ERROR (status): {e}"
-        if not status.strip():
-            return "⚠️ GIT_NO_CHANGES: nothing to commit."
-        try:
-            run_cmd(["git", "commit", "-m", commit_message], cwd=ctx.repo_dir)
-        except Exception as e:
-            return f"⚠️ GIT_ERROR (commit): {e}"
+        if status.strip():
+            try:
+                run_cmd(["git", "commit", "-m", commit_message], cwd=ctx.repo_dir)
+            except Exception as e:
+                return f"⚠️ GIT_ERROR (commit): {e}"
+        else:
+            # A clean tree may still hold commits made earlier (e.g. with
+            # `git commit` in run_shell); those ship through the same gate.
+            try:
+                ahead = run_cmd(["git", "rev-list", f"origin/{ctx.branch_dev}..HEAD"],
+                                cwd=ctx.repo_dir)
+            except Exception:
+                ahead = ""
+            if not ahead.strip():
+                return "⚠️ GIT_NO_CHANGES: nothing to commit or push."
 
         push_error = _git_push_with_tests(ctx)
         if push_error:

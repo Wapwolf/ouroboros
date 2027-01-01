@@ -20,6 +20,9 @@ NATIVE_EDIT_TOOL_NAMES: FrozenSet[str] = frozenset({
     "repo_write_commit",
     "apply_diff",
     "run_shell",
+    # Ships apply_diff edits (or commits already made) through the pre-push
+    # test gate. Without it the only gated push rewrote whole files.
+    "repo_commit_push",
 }) | _IDENTITY_TOOL_NAMES
 
 CLI_EDIT_TOOL_NAMES: FrozenSet[str] = frozenset(
