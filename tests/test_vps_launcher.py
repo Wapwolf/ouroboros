@@ -807,3 +807,23 @@ def test_evolve_prompt_carries_the_real_date(tmp_path):
 
     (call,) = loop.calls
     assert "Today is 2026-12-31" in call["messages"][0]["content"]
+
+
+def test_evolve_prompt_invites_the_persona_to_grow_not_only_to_be_corrected(tmp_path):
+    """The owner wants AMI to author a richer persona of its own, in any
+    cycle — not only to fix what the owner complained about. The invitation
+    must not become a script: what the persona becomes is AMI's call."""
+    import vps_launcher
+
+    repo = _workspace_clone(tmp_path)
+    loop = RecordingLoop()
+    evolve_fn = vps_launcher.build_evolve_fn(
+        FakeLLM(), tools=object(), repo_dir=repo, branch="ouroboros",
+        drive_logs=tmp_path / "logs", run_loop=loop,
+    )
+
+    evolve_fn(_evolve_wake())
+
+    prompt = loop.calls[0]["messages"][0]["content"]
+    assert "yours to develop" in prompt
+    assert "more complex" in prompt
