@@ -51,7 +51,7 @@ def _is_git_push(cmd):
                 return True
     return False
 
-# The push credential the entrypoint exports for repo_write_commit, kept out of
+# The push credential the entrypoint exports for the commit tools, kept out of
 # shell commands so a push in some other form (python, a script) has no
 # credential to hand. Not containment: a same-uid process can still find the
 # token (the askpass helper, /proc). It stops an honest mistake.
@@ -109,12 +109,13 @@ def _run_shell(ctx: ToolContext, cmd, cwd: str = "") -> str:
         return "⚠️ SHELL_ARG_ERROR: cmd must be a list of strings."
     cmd = [str(x) for x in cmd]
 
-    # Pushing is repo_write_commit's job because it runs the pre-push test
+    # Pushing is the commit tools' job because they run the pre-push test
     # gate first. A hand-rolled `git push` here once shipped a commit that
     # gate had just refused, and the cycle then read as a landed evolution.
     if _is_git_push(cmd):
-        return ("⚠️ PUSH_BLOCKED: run_shell does not push. Commit and push with "
-                "repo_write_commit, which runs the tests first; if it reports "
+        return ("⚠️ PUSH_BLOCKED: run_shell does not push. Push with "
+                "repo_commit_push, which runs the tests first and also ships "
+                "commits already made; if it reports "
                 "PRE_PUSH_TESTS_FAILED, the change did NOT land — fix the tests "
                 "or abandon the change.")
 

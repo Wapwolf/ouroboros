@@ -125,7 +125,7 @@ def build_draft_fn(llm, *, persona="", model=None, spend=None):
 # What the evolve wake asks the agentic loop to do (U5). Parallel to
 # _EVENT_INSTRUCTIONS above, but for the self-evolution cycle rather than a
 # single-shot draft. The commit-only-if-tests-pass rule is stated here because
-# it is the FIRST gate (R3) — the push gate inside repo_write_commit is the
+# it is the FIRST gate (R3) — the push gate inside the commit tools is the
 # second, and the reset below is the backstop when the two disagree.
 _EVOLVE_INSTRUCTIONS = """\
 This is a self-evolution cycle on your own codebase. The repository is checked \
