@@ -54,3 +54,14 @@ def test_git_stash_push_is_a_local_command_not_a_push(tmp_path):
     out = _run_shell(_ctx(tmp_path), ["git", "stash", "push", "-m", "wip"])
 
     assert "PUSH_BLOCKED" not in out
+
+
+@pytest.mark.parametrize("cmd", [
+    ["grep", "-rn", "git push", "ouroboros/"],
+    ["git", "log", "--grep", "git push"],
+    ["git", "commit", "-m", "never git push by hand"],
+])
+def test_a_push_mentioned_as_an_argument_is_not_a_push(tmp_path, cmd):
+    out = _run_shell(_ctx(tmp_path), cmd)
+
+    assert "PUSH_BLOCKED" not in out

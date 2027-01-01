@@ -21,25 +21,34 @@ log = logging.getLogger(__name__)
 _GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
 
 
+_SHELLS = {"sh", "bash", "dash", "zsh"}
+
+
 def _is_git_push(cmd):
-    """True when any command in `cmd` -- including one inside `sh -c "..."`
-    -- runs git with `push` as its subcommand. `git stash push` is local."""
-    for segment in re.split(r"[;&|\n]", " ".join(cmd)):
-        try:
-            tokens = shlex.split(segment)
-        except ValueError:
-            tokens = segment.split()
-        for i, tok in enumerate(tokens):
-            if os.path.basename(tok) != "git":
-                continue
-            rest = iter(tokens[i + 1:])
-            for arg in rest:
-                if arg in _GIT_VALUE_OPTIONS:
-                    next(rest, None)
-                elif not arg.startswith("-"):
-                    if arg == "push":
-                        return True
-                    break
+    """True when `cmd` runs git with `push` as its subcommand, directly or
+    inside `sh -c "..."`. Read as argv, so a push that is only an argument
+    (`grep "git push"`, a commit message) is not one; `git stash push` is
+    local."""
+    if not cmd:
+        return False
+    prog = os.path.basename(cmd[0])
+    if prog == "git":
+        rest = iter(cmd[1:])
+        for arg in rest:
+            if arg in _GIT_VALUE_OPTIONS:
+                next(rest, None)
+            elif not arg.startswith("-"):
+                return arg == "push"
+        return False
+    if prog in _SHELLS and "-c" in cmd[1:-1]:
+        script = cmd[cmd.index("-c", 1) + 1]
+        for segment in re.split(r"[;&|\n]", script):
+            try:
+                tokens = shlex.split(segment)
+            except ValueError:
+                tokens = segment.split()
+            if _is_git_push(tokens):
+                return True
     return False
 
 # The push credential the entrypoint exports for repo_write_commit, kept out of
