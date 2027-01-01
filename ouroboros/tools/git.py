@@ -103,7 +103,7 @@ def _git_push_with_tests(ctx: ToolContext) -> Optional[str]:
     if test_error:
         log.error("Pre-push tests failed, blocking push")
         ctx.last_push_succeeded = False
-        return f"⚠️ PRE_PUSH_TESTS_FAILED: Tests failed, push blocked.\n{test_error}\nCommitted locally but NOT pushed. Fix the tests and commit again with repo_write_commit, or abandon the change."
+        return f"⚠️ PRE_PUSH_TESTS_FAILED: Tests failed, push blocked.\n{test_error}\nCommitted locally but NOT pushed. Fix the tests, then run repo_commit_push again; it ships commits already made. Or abandon the change."
 
     try:
         run_cmd(["git", "pull", "--rebase", "origin", ctx.branch_dev], cwd=ctx.repo_dir)
@@ -176,15 +176,36 @@ def _repo_commit_push(ctx: ToolContext, commit_message: str, paths: Optional[Lis
         except Exception as e:
             return f"⚠️ GIT_ERROR (add): {e}"
         try:
-            status = run_cmd(["git", "status", "--porcelain"], cwd=ctx.repo_dir)
+            staged = run_cmd(["git", "diff", "--cached", "--name-only"], cwd=ctx.repo_dir)
+        except Exception as e:
+            return f"⚠️ GIT_ERROR (diff): {e}"
+        committed = bool(staged.strip())
+        if committed:
+            try:
+                run_cmd(["git", "commit", "-m", commit_message], cwd=ctx.repo_dir)
+            except Exception as e:
+                return f"⚠️ GIT_ERROR (commit): {e}"
+        else:
+            # Nothing staged may still leave commits made earlier (e.g. with
+            # `git commit` in run_shell); those ship through the same gate.
+            try:
+                ahead = run_cmd(["git", "rev-list", f"origin/{ctx.branch_dev}..HEAD"],
+                                cwd=ctx.repo_dir)
+            except Exception as e:
+                return f"⚠️ GIT_ERROR (rev-list): {e}"
+            if not ahead.strip():
+                return "⚠️ GIT_NO_CHANGES: nothing to commit or push."
+        # The gate runs tests against the working tree, not HEAD: tracked edits
+        # left out of the commit could turn a red commit green.
+        try:
+            dirty = run_cmd(["git", "status", "--porcelain", "--untracked-files=no"],
+                            cwd=ctx.repo_dir)
         except Exception as e:
             return f"⚠️ GIT_ERROR (status): {e}"
-        if not status.strip():
-            return "⚠️ GIT_NO_CHANGES: nothing to commit."
-        try:
-            run_cmd(["git", "commit", "-m", commit_message], cwd=ctx.repo_dir)
-        except Exception as e:
-            return f"⚠️ GIT_ERROR (commit): {e}"
+        if dirty.strip():
+            return ("⚠️ UNCOMMITTED_CHANGES: tracked files changed but not committed, "
+                    f"so the tests would not check what gets pushed:\n{dirty.strip()}\n"
+                    "Commit them too (repo_commit_push without paths) or revert them, then retry.")
 
         push_error = _git_push_with_tests(ctx)
         if push_error:
@@ -192,7 +213,10 @@ def _repo_commit_push(ctx: ToolContext, commit_message: str, paths: Optional[Lis
     finally:
         _release_git_lock(lock)
     ctx.last_push_succeeded = True
-    result = f"OK: committed and pushed to {ctx.branch_dev}: {commit_message}"
+    if committed:
+        result = f"OK: committed and pushed to {ctx.branch_dev}: {commit_message}"
+    else:
+        result = f"OK: pushed existing commits to {ctx.branch_dev}"
     if paths is not None:
         try:
             untracked = run_cmd(["git", "ls-files", "--others", "--exclude-standard"], cwd=ctx.repo_dir)

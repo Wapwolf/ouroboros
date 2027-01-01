@@ -32,7 +32,7 @@ def test_git_push_is_refused_and_points_at_the_gated_tool(tmp_path, cmd):
     out = _run_shell(_ctx(tmp_path), cmd)
 
     assert "PUSH_BLOCKED" in out
-    assert "repo_write_commit" in out
+    assert "repo_commit_push" in out
 
 
 def test_shell_commands_do_not_inherit_the_push_credential(tmp_path, monkeypatch):

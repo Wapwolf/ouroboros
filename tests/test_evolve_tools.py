@@ -106,3 +106,11 @@ def test_evolve_tool_names_for_env_invalid_falls_back_to_native(monkeypatch):
     names = evolve_tool_names_for_env()
 
     assert names == NATIVE_EDIT_TOOL_NAMES
+
+
+@pytest.mark.parametrize("seam", ["native", "cli"])
+def test_evolve_can_commit_and_push_edits_through_the_test_gate(seam):
+    """On 2027-01-01 a cycle edited with apply_diff, had no gated way to ship
+    the edit but rewriting the whole file (it read a truncated copy and broke
+    it), and ended as a paid no-op. repo_commit_push ships edits in place."""
+    assert "repo_commit_push" in evolve_tool_names(seam)

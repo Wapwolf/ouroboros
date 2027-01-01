@@ -125,7 +125,7 @@ def build_draft_fn(llm, *, persona="", model=None, spend=None):
 # What the evolve wake asks the agentic loop to do (U5). Parallel to
 # _EVENT_INSTRUCTIONS above, but for the self-evolution cycle rather than a
 # single-shot draft. The commit-only-if-tests-pass rule is stated here because
-# it is the FIRST gate (R3) — the push gate inside repo_write_commit is the
+# it is the FIRST gate (R3) — the push gate inside the commit tools is the
 # second, and the reset below is the backstop when the two disagree.
 _EVOLVE_INSTRUCTIONS = """\
 This is a self-evolution cycle on your own codebase. The repository is checked \
@@ -141,6 +141,10 @@ rewritten.
 commit anything.
 4. Commit ONLY if those tests pass. If they fail, fix them or abandon the \
 change — never commit a red tree.
+5. Ship apply_diff edits with repo_commit_push (it commits and pushes \
+through the test gate). Do not `git commit` or `git push` in run_shell. A \
+file you read may have been truncated, so never rewrite a whole file from \
+such a read.
 
 Your public voice is not in this repository. Every comment and reply you draft \
 uses memory/identity.md as its system prompt, plus the per-event instructions \
@@ -161,9 +165,9 @@ put evolve on hold. To change your identity, do these in order:
 a. Append one dated line to docs/persona-log.md in the repository saying what \
 you are changing and why, in general terms (do not paste the identity: the \
 repository is public).
-b. Run the tests, then commit and push it with repo_write_commit, passing the \
-whole file content.
-c. Only after repo_write_commit reports the push succeeded, call \
+b. Run the tests, then commit and push it with repo_commit_push (or \
+repo_write_commit, passing the whole file content).
+c. Only after that tool reports the push succeeded, call \
 update_identity. If the commit or push failed, leave identity.md alone.
 An identity change whose persona-log commit did not land is rolled back when \
 the cycle ends.
